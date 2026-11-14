@@ -100,7 +100,10 @@ export class ReportsService {
         where: {
           ...vendorFilter,
           ...drawFilter,
-          createdAt: { gte: startDate, lte: endDate },
+          OR: [
+            { createdAt: { gte: startDate, lte: endDate } },
+            { draw: { scheduledAt: { gte: startDate, lte: endDate } } },
+          ],
           status: TicketStatus.CONFIRMED,
           isWinner: true,
         },
@@ -159,7 +162,10 @@ export class ReportsService {
         where: {
           ...vendorFilter,
           ...drawFilter,
-          createdAt: { gte: startDate, lte: endDate },
+          OR: [
+            { createdAt: { gte: startDate, lte: endDate } },
+            { draw: { scheduledAt: { gte: startDate, lte: endDate } } },
+          ],
           status: TicketStatus.CONFIRMED,
           isWinner: true,
         },

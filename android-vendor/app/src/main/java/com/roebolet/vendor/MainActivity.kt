@@ -334,12 +334,12 @@ class MainActivity : ComponentActivity() {
                 isLoadingTickets = true
                 try {
                     var token = prefs.getAccessToken() ?: return@launch
-                    var res = apiService.getVendorTickets("Bearer $token", 40)
+                    var res = apiService.getVendorTickets("Bearer $token", 60)
                     if (res.code() == 401) {
                         val refreshed = attemptTokenRefresh()
                         if (refreshed != null) {
                             token = refreshed
-                            res = apiService.getVendorTickets("Bearer $token", 40)
+                            res = apiService.getVendorTickets("Bearer $token", 60)
                         } else {
                             onSessionExpired()
                             return@launch
@@ -347,7 +347,22 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (res.isSuccessful && res.body() != null) {
-                        vendorTickets = res.body()!!.items
+                        val allTickets = res.body()!!.items.toMutableList()
+                        // Récupération systématique des tickets gagnants pour garantir qu'aucune fiche gagnante impayée ne manque
+                        try {
+                            val winnersRes = apiService.getVendorTickets("Bearer $token", 100, isWinner = true)
+                            if (winnersRes.isSuccessful && winnersRes.body() != null) {
+                                val existingIds = allTickets.map { it.id }.toSet()
+                                for (w in winnersRes.body()!!.items) {
+                                    if (w.id !in existingIds) {
+                                        allTickets.add(w)
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {
+                            // Ignorer si la requête gagnants additionnelle échoue
+                        }
+                        vendorTickets = allTickets
                     }
                 } catch (e: Exception) {
                     // Erreur silencieuse

@@ -69,7 +69,22 @@ export default function DrawsPage() {
   const [secondLotMultiplier, setSecondLotMultiplier] = useState(20);
   const [thirdLotMultiplier, setThirdLotMultiplier] = useState(10);
   const [mariageMultiplier, setMariageMultiplier] = useState(1000);
+  const [maxBetBorlette, setMaxBetBorlette] = useState(2500);
+  const [maxBetMariage, setMaxBetMariage] = useState(500);
+  const [maxBetLoto3, setMaxBetLoto3] = useState(250);
+  const [maxBetLoto4, setMaxBetLoto4] = useState(100);
+  const [maxBetLoto5, setMaxBetLoto5] = useState(50);
   const [scheduleSaveLoading, setScheduleSaveLoading] = useState(false);
+
+  // Modal de Modification Rapide des Plafonds de Mise (Mariage, Loto 3, 4, 5, Borlette)
+  const [isPlafondsModalOpen, setIsPlafondsModalOpen] = useState(false);
+  const [plafondTargetGameId, setPlafondTargetGameId] = useState('ALL');
+  const [editPlafondMariage, setEditPlafondMariage] = useState('500');
+  const [editPlafondLoto3, setEditPlafondLoto3] = useState('250');
+  const [editPlafondLoto4, setEditPlafondLoto4] = useState('100');
+  const [editPlafondLoto5, setEditPlafondLoto5] = useState('50');
+  const [editPlafondBorlette, setEditPlafondBorlette] = useState('2500');
+  const [plafondsSaveLoading, setPlafondsSaveLoading] = useState(false);
 
   // Modal de Saisie & Rectification des Résultats Gagnants
   const [isResultModalOpen, setIsResultModalOpen] = useState(false);
@@ -325,6 +340,13 @@ export default function DrawsPage() {
     setThirdLotMultiplier(Number(mults.thirdPrize || mults.thirdPrizeMultiplier || 10));
     setMariageMultiplier(Number(rules.mariage?.multiplier || 1000));
 
+    // Plafonds par catégorie de jeu
+    setMaxBetBorlette(Number(rules.borlette?.maxBet || game.maxBetAmount || 2500));
+    setMaxBetMariage(Number(rules.mariage?.maxBet || 500));
+    setMaxBetLoto3(Number(rules.lot3?.maxBet || 250));
+    setMaxBetLoto4(Number(rules.lot4?.maxBet || 100));
+    setMaxBetLoto5(Number(rules.lot5?.maxBet || 50));
+
     setIsScheduleModalOpen(true);
   };
 
@@ -372,16 +394,35 @@ export default function DrawsPage() {
           schedules: updatedSchedules,
           multipliers: updatedMultipliers,
           borlette: {
+            ...existingRules.borlette,
             firstPrizeMultiplier: Number(firstLotMultiplier),
             secondPrizeMultiplier: Number(secondLotMultiplier),
             thirdPrizeMultiplier: Number(thirdLotMultiplier),
+            maxBet: Number(maxBetBorlette),
           },
           mariage: {
             ...existingRules.mariage,
             multiplier: Number(mariageMultiplier),
             mariageGratis: Number(mariageMultiplier),
+            maxBet: Number(maxBetMariage),
+          },
+          lot3: {
+            ...existingRules.lot3,
+            multiplier: Number(existingRules.lot3?.multiplier || 500),
+            maxBet: Number(maxBetLoto3),
+          },
+          lot4: {
+            ...existingRules.lot4,
+            multiplier: Number(existingRules.lot4?.multiplier || 5000),
+            maxBet: Number(maxBetLoto4),
+          },
+          lot5: {
+            ...existingRules.lot5,
+            multiplier: Number(existingRules.lot5?.multiplier || 25000),
+            maxBet: Number(maxBetLoto5),
           },
         },
+        maxBetAmount: Number(maxBetBorlette),
         drawFrequency: `Midi ${midiCloseTime} & Soir ${soirCloseTime}`,
       });
 
@@ -392,6 +433,92 @@ export default function DrawsPage() {
       alert(`Erreur enregistrement : ${err.message}`);
     } finally {
       setScheduleSaveLoading(false);
+    }
+  };
+
+  // Ouverture du modal de gestion des plafonds de mise
+  const handleOpenPlafondsModal = (targetGameId = 'ALL') => {
+    setPlafondTargetGameId(targetGameId);
+    const sourceGame = targetGameId !== 'ALL'
+      ? games.find((g) => g.id === targetGameId)
+      : games[0];
+    const rules = sourceGame?.gameRules || {};
+    setEditPlafondMariage(String(rules.mariage?.maxBet ?? 500));
+    setEditPlafondLoto3(String(rules.lot3?.maxBet ?? 250));
+    setEditPlafondLoto4(String(rules.lot4?.maxBet ?? 100));
+    setEditPlafondLoto5(String(rules.lot5?.maxBet ?? 50));
+    setEditPlafondBorlette(String(rules.borlette?.maxBet ?? sourceGame?.maxBetAmount ?? 2500));
+    setIsPlafondsModalOpen(true);
+  };
+
+  const handlePlafondTargetChange = (newTargetId: string) => {
+    setPlafondTargetGameId(newTargetId);
+    const sourceGame = newTargetId !== 'ALL'
+      ? games.find((g) => g.id === newTargetId)
+      : games[0];
+    const rules = sourceGame?.gameRules || {};
+    setEditPlafondMariage(String(rules.mariage?.maxBet ?? 500));
+    setEditPlafondLoto3(String(rules.lot3?.maxBet ?? 250));
+    setEditPlafondLoto4(String(rules.lot4?.maxBet ?? 100));
+    setEditPlafondLoto5(String(rules.lot5?.maxBet ?? 50));
+    setEditPlafondBorlette(String(rules.borlette?.maxBet ?? sourceGame?.maxBetAmount ?? 2500));
+  };
+
+  const handleSavePlafonds = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPlafondsSaveLoading(true);
+    try {
+      const targets = plafondTargetGameId === 'ALL'
+        ? games
+        : games.filter((g) => g.id === plafondTargetGameId);
+
+      if (targets.length === 0) {
+        alert('Aucune loterie à mettre à jour.');
+        setPlafondsSaveLoading(false);
+        return;
+      }
+
+      await Promise.all(
+        targets.map(async (g) => {
+          const existingRules = g.gameRules || {};
+          const updatedRules = {
+            ...existingRules,
+            borlette: {
+              ...existingRules.borlette,
+              maxBet: Number(editPlafondBorlette),
+            },
+            mariage: {
+              ...existingRules.mariage,
+              maxBet: Number(editPlafondMariage),
+            },
+            lot3: {
+              ...existingRules.lot3,
+              maxBet: Number(editPlafondLoto3),
+            },
+            lot4: {
+              ...existingRules.lot4,
+              maxBet: Number(editPlafondLoto4),
+            },
+            lot5: {
+              ...existingRules.lot5,
+              maxBet: Number(editPlafondLoto5),
+            },
+          };
+
+          return api.patch(`/api/v1/games/${g.id}`, {
+            gameRules: updatedRules,
+            maxBetAmount: Number(editPlafondBorlette),
+          });
+        })
+      );
+
+      setIsPlafondsModalOpen(false);
+      fetchData();
+      alert(`✅ Plafonds de mise enregistrés avec succès (${plafondTargetGameId === 'ALL' ? 'Toutes les loteries' : 'Loterie sélectionnée'}) !`);
+    } catch (err: any) {
+      alert(`Erreur lors de la sauvegarde des plafonds : ${err.message}`);
+    } finally {
+      setPlafondsSaveLoading(false);
     }
   };
 
@@ -1229,12 +1356,121 @@ export default function DrawsPage() {
                   </p>
                 </div>
 
+                <div className="flex items-center gap-2.5 flex-wrap self-start sm:self-center">
+                  <button
+                    onClick={() => handleOpenPlafondsModal('ALL')}
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 text-roe-bg text-xs font-black shadow-lg hover:scale-105 transition-all whitespace-nowrap cursor-pointer"
+                    title="Modifier les plafonds de mise pour Mariage, Loto 3, 4, 5 et Bòlèt"
+                  >
+                    <Sliders size={16} />
+                    <span>Modifier les Plafonds</span>
+                  </button>
+
+                  <button
+                    onClick={() => setIsBlockModalOpen(true)}
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-rose-500 to-rose-600 text-white text-xs font-bold shadow-lg hover:scale-105 transition-all whitespace-nowrap cursor-pointer"
+                  >
+                    <Plus size={16} />
+                    <span>Bloquer un Numéro</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Grille de synthèse des Plafonds Globaux par Catégorie de Jeu (Cliquables pour modifier) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                 <button
-                  onClick={() => setIsBlockModalOpen(true)}
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-rose-500 to-rose-600 text-white text-xs font-bold shadow-lg hover:scale-105 transition-all whitespace-nowrap self-start sm:self-center"
+                  type="button"
+                  onClick={() => handleOpenPlafondsModal('ALL')}
+                  className="text-left p-4 rounded-2xl bg-roe-card border border-amber-500/30 hover:border-amber-400 shadow-md transition-all hover:scale-[1.02] group cursor-pointer"
+                  title="Cliquer pour modifier le plafond Mariage"
                 >
-                  <Plus size={16} />
-                  <span>Ajouter une Restriction</span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase text-amber-400 tracking-wider">💍 Plafond Mariage</span>
+                    <Edit3 size={13} className="text-amber-400 opacity-60 group-hover:opacity-100 transition-opacity" />
+                  </div>
+                  <p className="text-lg font-black text-white font-mono mt-1">
+                    {formatCurrency(games[0]?.gameRules?.mariage?.maxBet || 500, currency)}
+                  </p>
+                  <div className="flex items-center justify-between text-[10px] text-roe-textMuted mt-0.5">
+                    <span>Par combinaison</span>
+                    <span className="text-amber-400 font-semibold group-hover:underline">Modifier</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenPlafondsModal('ALL')}
+                  className="text-left p-4 rounded-2xl bg-roe-card border border-roe-border/70 hover:border-roe-gold shadow-md transition-all hover:scale-[1.02] group cursor-pointer"
+                  title="Cliquer pour modifier le plafond Loto 3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase text-roe-gold tracking-wider">🎲 Plafond Loto 3</span>
+                    <Edit3 size={13} className="text-roe-gold opacity-60 group-hover:opacity-100 transition-opacity" />
+                  </div>
+                  <p className="text-lg font-black text-white font-mono mt-1">
+                    {formatCurrency(games[0]?.gameRules?.lot3?.maxBet || 250, currency)}
+                  </p>
+                  <div className="flex items-center justify-between text-[10px] text-roe-textMuted mt-0.5">
+                    <span>Par fiche</span>
+                    <span className="text-roe-gold font-semibold group-hover:underline">Modifier</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenPlafondsModal('ALL')}
+                  className="text-left p-4 rounded-2xl bg-roe-card border border-roe-border/70 hover:border-blue-400 shadow-md transition-all hover:scale-[1.02] group cursor-pointer"
+                  title="Cliquer pour modifier le plafond Loto 4"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase text-blue-400 tracking-wider">🎯 Plafond Loto 4</span>
+                    <Edit3 size={13} className="text-blue-400 opacity-60 group-hover:opacity-100 transition-opacity" />
+                  </div>
+                  <p className="text-lg font-black text-white font-mono mt-1">
+                    {formatCurrency(games[0]?.gameRules?.lot4?.maxBet || 100, currency)}
+                  </p>
+                  <div className="flex items-center justify-between text-[10px] text-roe-textMuted mt-0.5">
+                    <span>Par fiche</span>
+                    <span className="text-blue-400 font-semibold group-hover:underline">Modifier</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenPlafondsModal('ALL')}
+                  className="text-left p-4 rounded-2xl bg-roe-card border border-roe-border/70 hover:border-purple-400 shadow-md transition-all hover:scale-[1.02] group cursor-pointer"
+                  title="Cliquer pour modifier le plafond Loto 5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase text-purple-400 tracking-wider">⭐ Plafond Loto 5</span>
+                    <Edit3 size={13} className="text-purple-400 opacity-60 group-hover:opacity-100 transition-opacity" />
+                  </div>
+                  <p className="text-lg font-black text-white font-mono mt-1">
+                    {formatCurrency(games[0]?.gameRules?.lot5?.maxBet || 50, currency)}
+                  </p>
+                  <div className="flex items-center justify-between text-[10px] text-roe-textMuted mt-0.5">
+                    <span>Par fiche</span>
+                    <span className="text-purple-400 font-semibold group-hover:underline">Modifier</span>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleOpenPlafondsModal('ALL')}
+                  className="text-left p-4 rounded-2xl bg-roe-card border border-roe-border/70 hover:border-emerald-400 shadow-md transition-all hover:scale-[1.02] group cursor-pointer"
+                  title="Cliquer pour modifier le plafond Bòlèt"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase text-emerald-400 tracking-wider">🎫 Plafond Bòlèt</span>
+                    <Edit3 size={13} className="text-emerald-400 opacity-60 group-hover:opacity-100 transition-opacity" />
+                  </div>
+                  <p className="text-lg font-black text-white font-mono mt-1">
+                    {formatCurrency(games[0]?.gameRules?.borlette?.maxBet || games[0]?.maxBetAmount || 2500, currency)}
+                  </p>
+                  <div className="flex items-center justify-between text-[10px] text-roe-textMuted mt-0.5">
+                    <span>2 Chiffres</span>
+                    <span className="text-emerald-400 font-semibold group-hover:underline">Modifier</span>
+                  </div>
                 </button>
               </div>
 
@@ -1919,6 +2155,99 @@ export default function DrawsPage() {
                 </div>
               </div>
 
+              {/* Plafonds de Mises Maximales par Catégorie */}
+              <div className="p-4 rounded-2xl bg-roe-card border border-amber-500/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                    <ShieldAlert size={14} />
+                    <span>Plafonds de Mise Maximale ({currency})</span>
+                  </span>
+                  <span className="text-[10px] text-roe-textMuted font-mono">Par Combinaison</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="p-2.5 rounded-xl bg-roe-surface border border-roe-border/60">
+                    <label className="block text-[11px] font-bold text-roe-gold uppercase mb-1">
+                      💍 Maryaj
+                    </label>
+                    <div className="flex items-center">
+                      <input
+                        type="number"
+                        min={1}
+                        value={maxBetMariage}
+                        onChange={(e) => setMaxBetMariage(Number(e.target.value))}
+                        className="w-full font-mono font-bold text-xs bg-transparent text-white focus:outline-none"
+                      />
+                      <span className="text-[10px] text-roe-textMuted ml-1">{currency}</span>
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-roe-surface border border-roe-border/60">
+                    <label className="block text-[11px] font-bold text-white uppercase mb-1">
+                      🎲 Loto 3 Chiffres
+                    </label>
+                    <div className="flex items-center">
+                      <input
+                        type="number"
+                        min={1}
+                        value={maxBetLoto3}
+                        onChange={(e) => setMaxBetLoto3(Number(e.target.value))}
+                        className="w-full font-mono font-bold text-xs bg-transparent text-white focus:outline-none"
+                      />
+                      <span className="text-[10px] text-roe-textMuted ml-1">{currency}</span>
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-roe-surface border border-roe-border/60">
+                    <label className="block text-[11px] font-bold text-white uppercase mb-1">
+                      🎯 Loto 4 Chiffres
+                    </label>
+                    <div className="flex items-center">
+                      <input
+                        type="number"
+                        min={1}
+                        value={maxBetLoto4}
+                        onChange={(e) => setMaxBetLoto4(Number(e.target.value))}
+                        className="w-full font-mono font-bold text-xs bg-transparent text-white focus:outline-none"
+                      />
+                      <span className="text-[10px] text-roe-textMuted ml-1">{currency}</span>
+                    </div>
+                  </div>
+
+                  <div className="p-2.5 rounded-xl bg-roe-surface border border-roe-border/60">
+                    <label className="block text-[11px] font-bold text-white uppercase mb-1">
+                      ⭐ Loto 5 Chiffres
+                    </label>
+                    <div className="flex items-center">
+                      <input
+                        type="number"
+                        min={1}
+                        value={maxBetLoto5}
+                        onChange={(e) => setMaxBetLoto5(Number(e.target.value))}
+                        className="w-full font-mono font-bold text-xs bg-transparent text-white focus:outline-none"
+                      />
+                      <span className="text-[10px] text-roe-textMuted ml-1">{currency}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-roe-surface border border-roe-border/60 flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-roe-textMuted uppercase">
+                    Bòlèt (2 Chiffres) :
+                  </span>
+                  <div className="flex items-center">
+                    <input
+                      type="number"
+                      min={1}
+                      value={maxBetBorlette}
+                      onChange={(e) => setMaxBetBorlette(Number(e.target.value))}
+                      className="w-20 text-right font-mono font-bold text-xs bg-transparent text-white focus:outline-none"
+                    />
+                    <span className="text-[10px] text-roe-textMuted ml-1">{currency}</span>
+                  </div>
+                </div>
+              </div>
+
 
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-300 flex items-start gap-2">
                 <CheckCircle size={16} className="text-emerald-400 shrink-0 mt-0.5" />
@@ -1941,6 +2270,206 @@ export default function DrawsPage() {
                   className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-roe-gold to-amber-500 text-roe-bg text-xs font-extrabold shadow-lg disabled:opacity-50 flex items-center gap-1.5"
                 >
                   {scheduleSaveLoading ? 'Enregistrement...' : 'Enregistrer Définitivement'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 5 : MODIFICATION RAPIDE DES PLAFONDS PAR CATÉGORIE DE JEU */}
+      {isPlafondsModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="relative w-full max-w-lg bg-roe-surface border border-roe-border/80 rounded-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-4 border-b border-roe-border/50">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400">
+                  <Sliders size={20} />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">
+                    Modifier les Plafonds de Mise
+                  </h3>
+                  <p className="text-xs text-roe-textMuted">
+                    Définissez les montants maximums autorisés par ticket / combinaison.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPlafondsModalOpen(false)}
+                className="p-1 rounded-lg text-roe-textMuted hover:text-white text-base"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePlafonds} className="space-y-4 pt-4">
+              {/* Sélecteur de portée */}
+              <div>
+                <label className="block text-xs font-semibold text-roe-textMuted uppercase mb-1.5">
+                  Appliquer à la Loterie
+                </label>
+                <select
+                  value={plafondTargetGameId}
+                  onChange={(e) => handlePlafondTargetChange(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-roe-card border border-roe-border text-white text-xs font-bold focus:outline-none focus:border-roe-gold"
+                >
+                  <option value="ALL">🌐 Toutes les Loteries (Plafonds Globaux)</option>
+                  {games.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} ({g.code})
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-roe-textMuted mt-1">
+                  {plafondTargetGameId === 'ALL'
+                    ? 'Cette modification mettra à jour instantanément toutes les loteries actives.'
+                    : 'La modification sera appliquée uniquement à cette loterie.'}
+                </p>
+              </div>
+
+              {/* Grille des 5 plafonds */}
+              <div className="space-y-3">
+                {/* Plafond Mariage */}
+                <div className="p-3 rounded-2xl bg-roe-card border border-amber-500/30 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-amber-400 flex items-center gap-1.5">
+                      <span>💍 Plafond Mariage</span>
+                    </label>
+                    <span className="text-[10px] text-roe-textMuted">Par combinaison</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      step={10}
+                      required
+                      value={editPlafondMariage}
+                      onChange={(e) => setEditPlafondMariage(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-roe-surface border border-roe-border text-white font-mono font-bold text-sm focus:outline-none focus:border-amber-400"
+                    />
+                    <span className="text-xs font-bold text-roe-textMuted font-mono">{currency}</span>
+                  </div>
+                  <p className="text-[10px] text-roe-textMuted">Mise maximum par paire de mariage (ex: 500 {currency}).</p>
+                </div>
+
+                {/* Plafond Loto 3 */}
+                <div className="p-3 rounded-2xl bg-roe-card border border-roe-border/70 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-roe-gold flex items-center gap-1.5">
+                      <span>🎲 Plafond Loto 3 Chiffres</span>
+                    </label>
+                    <span className="text-[10px] text-roe-textMuted">Par fiche</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      step={10}
+                      required
+                      value={editPlafondLoto3}
+                      onChange={(e) => setEditPlafondLoto3(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-roe-surface border border-roe-border text-white font-mono font-bold text-sm focus:outline-none focus:border-roe-gold"
+                    />
+                    <span className="text-xs font-bold text-roe-textMuted font-mono">{currency}</span>
+                  </div>
+                  <p className="text-[10px] text-roe-textMuted">Mise maximum pour le 1er lot à 3 chiffres (ex: 250 {currency}).</p>
+                </div>
+
+                {/* Plafond Loto 4 */}
+                <div className="p-3 rounded-2xl bg-roe-card border border-roe-border/70 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-blue-400 flex items-center gap-1.5">
+                      <span>🎯 Plafond Loto 4 Chiffres</span>
+                    </label>
+                    <span className="text-[10px] text-roe-textMuted">Par fiche</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      step={10}
+                      required
+                      value={editPlafondLoto4}
+                      onChange={(e) => setEditPlafondLoto4(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-roe-surface border border-roe-border text-white font-mono font-bold text-sm focus:outline-none focus:border-blue-400"
+                    />
+                    <span className="text-xs font-bold text-roe-textMuted font-mono">{currency}</span>
+                  </div>
+                  <p className="text-[10px] text-roe-textMuted">Mise maximum pour le loto à 4 chiffres (ex: 100 {currency}).</p>
+                </div>
+
+                {/* Plafond Loto 5 */}
+                <div className="p-3 rounded-2xl bg-roe-card border border-roe-border/70 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-purple-400 flex items-center gap-1.5">
+                      <span>⭐ Plafond Loto 5 Chiffres</span>
+                    </label>
+                    <span className="text-[10px] text-roe-textMuted">Par fiche</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      step={10}
+                      required
+                      value={editPlafondLoto5}
+                      onChange={(e) => setEditPlafondLoto5(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-roe-surface border border-roe-border text-white font-mono font-bold text-sm focus:outline-none focus:border-purple-400"
+                    />
+                    <span className="text-xs font-bold text-roe-textMuted font-mono">{currency}</span>
+                  </div>
+                  <p className="text-[10px] text-roe-textMuted">Mise maximum pour le loto à 5 chiffres (ex: 50 {currency}).</p>
+                </div>
+
+                {/* Plafond Bòlèt */}
+                <div className="p-3 rounded-2xl bg-roe-card border border-roe-border/70 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+                      <span>🎫 Plafond Bòlèt (2 Chiffres)</span>
+                    </label>
+                    <span className="text-[10px] text-roe-textMuted">Par numéro</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      step={50}
+                      required
+                      value={editPlafondBorlette}
+                      onChange={(e) => setEditPlafondBorlette(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-roe-surface border border-roe-border text-white font-mono font-bold text-sm focus:outline-none focus:border-emerald-400"
+                    />
+                    <span className="text-xs font-bold text-roe-textMuted font-mono">{currency}</span>
+                  </div>
+                  <p className="text-[10px] text-roe-textMuted">Mise maximum par numéro à 2 chiffres (ex: 2 500 {currency}).</p>
+                </div>
+              </div>
+
+              {/* Message de confirmation */}
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-300 flex items-start gap-2">
+                <CheckCircle size={16} className="text-emerald-400 shrink-0 mt-0.5" />
+                <span>
+                  Ces plafonds sont appliqués en temps réel sur les terminaux POS des vendeurs et sur la validation serveur. Tout pari dépassant ces limites sera bloqué à l'impression.
+                </span>
+              </div>
+
+              {/* Boutons d'action */}
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-roe-border/50">
+                <button
+                  type="button"
+                  onClick={() => setIsPlafondsModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl bg-roe-card text-roe-textMuted hover:text-white text-xs font-bold"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={plafondsSaveLoading}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-roe-gold to-amber-500 text-roe-bg text-xs font-extrabold shadow-lg disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {plafondsSaveLoading ? 'Enregistrement...' : 'Enregistrer les Plafonds'}
                 </button>
               </div>
             </form>

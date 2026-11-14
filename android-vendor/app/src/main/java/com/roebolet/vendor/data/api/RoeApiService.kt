@@ -60,7 +60,8 @@ interface RoeApiService {
     @GET("api/v1/tickets")
     suspend fun getVendorTickets(
         @retrofit2.http.Header("Authorization") authHeader: String,
-        @retrofit2.http.Query("limit") limit: Int = 30
+        @retrofit2.http.Query("limit") limit: Int = 50,
+        @retrofit2.http.Query("isWinner") isWinner: Boolean? = null
     ): Response<TicketsListResponse>
 
     @GET("api/v1/tickets/number/{ticketNumber}")

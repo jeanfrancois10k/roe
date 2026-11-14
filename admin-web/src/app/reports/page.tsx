@@ -619,7 +619,7 @@ ${winningTickets.length === 0 ? 'Aucun ticket gagnant enregistré.\n------------
                       </tr>
                     ) : (
                       filteredWinners.map((t: any, i: number) => {
-                        const isPaid = t.payoutStatus === 'P';
+                        const isPaid = t.payoutStatus === 'P' || t.payoutStatus === 'PAID';
                         return (
                           <tr key={i} className="hover:bg-roe-card/40 transition">
                             <td className="py-3 px-4 font-mono font-bold text-white">

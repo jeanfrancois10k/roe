@@ -36,6 +36,9 @@ export class TicketQueryDto {
   payoutStatus?: TicketPayoutStatus;
 
   @IsOptional()
+  isWinner?: boolean;
+
+  @IsOptional()
   @IsString()
   search?: string; // recherche par numéro de ticket
 }

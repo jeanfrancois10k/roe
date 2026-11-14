@@ -120,6 +120,29 @@ export class TicketsService {
           `Mise non conforme : min ${game.minBetAmount} G, max ${game.maxBetAmount} G par combinaison.`,
         );
       }
+
+      // RÈGLE 7.1 : Plafonds spécifiques par catégorie (Mariage, Loto 3, Loto 4, Loto 5, Borlette)
+      const gType = (grid.gameType || '').toUpperCase();
+      const rules = typeof game.gameRules === 'object' && game.gameRules !== null ? (game.gameRules as any) : {};
+
+      let typeMaxBet: number | null = null;
+      if (gType.includes('MARIAGE') && rules.mariage?.maxBet) {
+        typeMaxBet = Number(rules.mariage.maxBet);
+      } else if ((gType.includes('LOTO3') || gType.includes('LOT3')) && rules.lot3?.maxBet) {
+        typeMaxBet = Number(rules.lot3.maxBet);
+      } else if ((gType.includes('LOTO4') || gType.includes('LOT4')) && rules.lot4?.maxBet) {
+        typeMaxBet = Number(rules.lot4.maxBet);
+      } else if ((gType.includes('LOTO5') || gType.includes('LOT5')) && rules.lot5?.maxBet) {
+        typeMaxBet = Number(rules.lot5.maxBet);
+      } else if (gType.includes('BORLETTE') && rules.borlette?.maxBet) {
+        typeMaxBet = Number(rules.borlette.maxBet);
+      }
+
+      if (typeMaxBet && grid.betAmount > typeMaxBet) {
+        throw new BadRequestException(
+          `Vente rejetée : La mise sur ${grid.gameType} (${grid.betAmount} G) dépasse le plafond autorisé de ${typeMaxBet} G pour cette catégorie.`,
+        );
+      }
     }
 
     // RÈGLE 5 : Horaire valide & Tirage ouvert
@@ -512,6 +535,9 @@ export class TicketsService {
     if (query.gameId) where.gameId = query.gameId;
     if (query.status) where.status = query.status;
     if (query.payoutStatus) where.payoutStatus = query.payoutStatus;
+    if (query.isWinner !== undefined) {
+      where.isWinner = String(query.isWinner) === 'true' || query.isWinner === true;
+    }
     if (query.search) where.ticketNumber = { contains: query.search, mode: 'insensitive' };
 
     const [total, items] = await Promise.all([
