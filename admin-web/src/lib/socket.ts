@@ -4,9 +4,15 @@ let socket: Socket | null = null;
 
 export function getAdminSocket(): Socket {
   if (!socket) {
+    const isLocalhost =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1' ||
+        window.location.hostname.startsWith('192.168.'));
+
     const API_BASE_URL =
       process.env.NEXT_PUBLIC_API_URL ||
-      (typeof window !== 'undefined' && window.location.hostname.includes('vercel.app')
+      (!isLocalhost && typeof window !== 'undefined'
         ? 'https://roe-qq9t.vercel.app'
         : 'http://localhost:4000');
     // Si sur Vercel (URL contenant vercel.app), désactiver WebSocket persistant

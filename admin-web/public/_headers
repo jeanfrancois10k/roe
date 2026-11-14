@@ -1,0 +1,19 @@
+# Cloudflare Pages Headers for ROE BOLET Admin
+
+# HTML pages: must revalidate to get newest version instantly on deployment
+/*.html
+  Cache-Control: public, max-age=0, must-revalidate
+
+# Static hashed assets (JS/CSS)
+/_next/static/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# APK and document downloads
+/download/*
+  Cache-Control: public, max-age=3600
+
+# Security Headers for all routes
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
