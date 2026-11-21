@@ -60,4 +60,4 @@ COPY --chown=node:node --from=builder /usr/src/app/package*.json ./
 EXPOSE 3000
 
 # Démarrage direct du binaire compilé NestJS
-CMD ["node", "dist/main.js"]
+CMD ["node", "dist/src/main.js"]
