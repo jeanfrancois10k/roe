@@ -28,6 +28,19 @@ async function bootstrap() {
     res.setHeader('X-XSS-Protection', '1; mode=block');
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+    // CORS explicite pour toutes les origines (Admin Web Cloudflare, Vercel, POS Mobile)
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, Accept, Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Max-Age', '86400');
+
+    // Réponse immédiate aux requêtes preflight OPTIONS
+    if (req.method === 'OPTIONS') {
+      return res.status(204).end();
+    }
+
     next();
   });
 
