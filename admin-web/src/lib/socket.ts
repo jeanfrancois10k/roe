@@ -1,20 +1,11 @@
 import { io, Socket } from 'socket.io-client';
+import { resolveApiBaseUrl } from './api';
 
 let socket: Socket | null = null;
 
 export function getAdminSocket(): Socket {
   if (!socket) {
-    const isLocalhost =
-      typeof window !== 'undefined' &&
-      (window.location.hostname === 'localhost' ||
-        window.location.hostname === '127.0.0.1' ||
-        window.location.hostname.startsWith('192.168.'));
-
-    const API_BASE_URL =
-      process.env.NEXT_PUBLIC_API_URL ||
-      (!isLocalhost && typeof window !== 'undefined'
-        ? 'https://roe-qq9t.vercel.app'
-        : 'http://localhost:4000');
+    const API_BASE_URL = resolveApiBaseUrl();
     // Si sur Vercel (URL contenant vercel.app), désactiver WebSocket persistant
     // car Vercel Serverless Functions ne supporte pas les connexions WebSocket stateful bidirectionnelles
     const isVercelServerless = API_BASE_URL.includes('vercel.app');

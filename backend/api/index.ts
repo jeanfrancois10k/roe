@@ -11,6 +11,26 @@ const express = require('express');
 const server = express();
 let isAppInitialized = false;
 
+// CORS global, appliqué AVANT tout (y compris les erreurs de bootstrap Vercel)
+const ALLOWED_METHODS = 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS';
+const ALLOWED_HEADERS = 'Content-Type, Authorization, X-Requested-With, Accept, Origin';
+server.use((req: any, res: any, next: any) => {
+  const origin = req.headers?.origin;
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+  } else {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  res.setHeader('Access-Control-Allow-Methods', ALLOWED_METHODS);
+  res.setHeader('Access-Control-Allow-Headers', ALLOWED_HEADERS);
+  res.setHeader('Vary', 'Origin');
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
+  next();
+});
+
 server.get('/', (req: any, res: any) => {
   res.status(200).json({
     platform: 'ROE BOLET - Transactional API',
@@ -101,6 +121,8 @@ export default async function handler(req: Request, res: Response) {
   } catch (error: any) {
     console.error('Fatal Serverless bootstrap error:', error);
     if (!res.headersSent) {
+      res.setHeader('Access-Control-Allow-Origin', req.headers?.origin || '*');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.status(500).json({
         statusCode: 500,
         message: 'Erreur d’initialisation du serveur d’API Serverless.',

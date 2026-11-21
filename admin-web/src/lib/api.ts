@@ -4,13 +4,25 @@ const isLocalhost =
     window.location.hostname === '127.0.0.1' ||
     window.location.hostname.startsWith('192.168.'));
 
-const rawBaseUrl =
-  process.env.NEXT_PUBLIC_API_URL ||
-  (!isLocalhost && typeof window !== 'undefined'
-    ? 'https://roe-qq9t.vercel.app'
-    : 'http://localhost:4000');
+// Permet de changer l'URL du backend à la volée (sans rebuild) via la console :
+//   localStorage.setItem('roe_api_base_url', 'https://votre-backend');
+//   location.reload();
+export function resolveApiBaseUrl(): string {
+  if (typeof window !== 'undefined') {
+    const override = localStorage.getItem('roe_api_base_url');
+    if (override && override.trim()) {
+      return override.trim();
+    }
+  }
+  const rawBaseUrl =
+    process.env.NEXT_PUBLIC_API_URL ||
+    (!isLocalhost && typeof window !== 'undefined'
+      ? 'https://roe-qq9t.vercel.app'
+      : 'http://localhost:4000');
+  return rawBaseUrl.trim().replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+}
 
-const API_BASE_URL = rawBaseUrl.trim().replace(/\/+$/, '').replace(/\/api\/v1$/, '');
+const API_BASE_URL = resolveApiBaseUrl();
 
 export async function apiRequest<T = any>(
   endpoint: string,
@@ -27,10 +39,20 @@ export async function apiRequest<T = any>(
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    ...options,
-    headers,
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      ...options,
+      headers,
+    });
+  } catch (err: any) {
+    throw new Error(
+      'Impossible de contacter le serveur API (' +
+        API_BASE_URL +
+        '). Vérifiez votre connexion ou l’état du backend. Détail: ' +
+        (err?.message || String(err)),
+    );
+  }
 
   const isLoginEndpoint = endpoint.includes('/auth/login') || endpoint.includes('/auth/vendor-pin');
 
