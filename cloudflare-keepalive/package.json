@@ -1,0 +1,13 @@
+{
+  "name": "roe-bolet-keepalive",
+  "version": "1.0.0",
+  "description": "Cloudflare Worker Cron Keep-Alive pour maintenir le backend ROE BOLET eveille 24/7",
+  "main": "src/index.ts",
+  "scripts": {
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20240208.0",
+    "typescript": "^5.3.3"
+  }
+}
