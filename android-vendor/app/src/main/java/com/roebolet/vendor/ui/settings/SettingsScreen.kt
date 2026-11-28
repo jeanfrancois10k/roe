@@ -246,8 +246,8 @@ fun SettingsScreen(
                 ) {
                     Button(
                         onClick = {
-                            serverUrlInput = "https://roe-bolet-backend.fly.dev/"
-                            onSaveServerUrl("https://roe-bolet-backend.fly.dev/")
+                            serverUrlInput = "https://roe-bolet-backend-v2.fly.dev/"
+                            onSaveServerUrl("https://roe-bolet-backend-v2.fly.dev/")
                             Toast.makeText(context, if (isHt) "Adrès la retounen sou sèvè pwodiksyon an" else "URL réinitialisée sur la production officielle", Toast.LENGTH_SHORT).show()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = RoeCard),

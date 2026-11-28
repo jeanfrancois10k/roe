@@ -2,7 +2,7 @@ export interface Env {
   // Variables d'environnement si necessaire
 }
 
-const BACKEND_URL = "https://roe-bolet-backend.fly.dev";
+const BACKEND_URL = "https://roe-bolet-backend-v2.fly.dev";
 
 function getHaitiTime(): { dateStr: string; hour: number; minute: number } {
   const now = new Date();

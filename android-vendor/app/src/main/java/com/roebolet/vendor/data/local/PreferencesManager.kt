@@ -80,7 +80,7 @@ class PreferencesManager(context: Context) {
     }
 
     fun getServerUrl(): String =
-        prefs.getString(KEY_SERVER_URL, "https://roe-bolet-backend.fly.dev/") ?: "https://roe-bolet-backend.fly.dev/"
+        prefs.getString(KEY_SERVER_URL, "https://roe-bolet-backend-v2.fly.dev/") ?: "https://roe-bolet-backend-v2.fly.dev/"
 
     fun setServerUrl(url: String) {
         prefs.edit().putString(KEY_SERVER_URL, url).apply()

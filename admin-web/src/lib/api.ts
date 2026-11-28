@@ -17,7 +17,7 @@ export function resolveApiBaseUrl(): string {
   const rawBaseUrl =
     process.env.NEXT_PUBLIC_API_URL ||
     (!isLocalhost && typeof window !== 'undefined'
-      ? 'https://roe-bolet-backend.fly.dev'
+      ? 'https://roe-bolet-backend-v2.fly.dev'
       : 'http://localhost:4000');
   return rawBaseUrl.trim().replace(/\/+$/, '').replace(/\/api\/v1$/, '');
 }
