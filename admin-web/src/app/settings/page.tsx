@@ -28,6 +28,91 @@ import { Sidebar } from '../../components/Sidebar';
 import { Header } from '../../components/Header';
 import { api } from '../../lib/api';
 
+type PayoutKey =
+  | 'firstLotPayout'
+  | 'secondLotPayout'
+  | 'thirdLotPayout'
+  | 'mariagePayout'
+  | 'mariageGratuitPayout'
+  | 'loto3Payout'
+  | 'loto4Payout'
+  | 'loto5Payout';
+
+const PAYOUT_FIELDS: Array<{
+  key: PayoutKey;
+  label: string;
+  hint: string;
+  placeholder: string;
+}> = [
+  { key: 'firstLotPayout', label: '1er Lot Bòlèt', hint: 'Numéro gagnant au 1er lot', placeholder: 'ex: 500' },
+  { key: 'secondLotPayout', label: '2e Lot Bòlèt', hint: 'Numéro gagnant au 2e lot', placeholder: 'ex: 200' },
+  { key: 'thirdLotPayout', label: '3e Lot Bòlèt', hint: 'Numéro gagnant au 3e lot', placeholder: 'ex: 100' },
+  { key: 'mariagePayout', label: 'Mariage payant', hint: 'Combinaison Mariage gagnante', placeholder: 'ex: 1000' },
+  { key: 'mariageGratuitPayout', label: 'Mariage Gratis', hint: 'Gain versé au gagnant gratuit', placeholder: 'ex: 1500' },
+  { key: 'loto3Payout', label: 'Loto 3', hint: 'Numéro à 3 chiffres gagnant', placeholder: 'ex: 500' },
+  { key: 'loto4Payout', label: 'Loto 4', hint: 'Combinaison Loto 4 gagnante', placeholder: 'ex: 5000' },
+  { key: 'loto5Payout', label: 'Loto 5', hint: 'Combinaison Loto 5 gagnante', placeholder: 'ex: 25000' },
+];
+
+const EMPTY_PAYOUT_INPUTS: Record<PayoutKey, string> = {
+  firstLotPayout: '',
+  secondLotPayout: '',
+  thirdLotPayout: '',
+  mariagePayout: '',
+  mariageGratuitPayout: '',
+  loto3Payout: '',
+  loto4Payout: '',
+  loto5Payout: '',
+};
+
+function ResetOption({
+  checked,
+  onChange,
+  label,
+  description,
+  danger = false,
+  disabled = false,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  description?: string;
+  danger?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <label
+      className={`flex items-start gap-2.5 p-3 rounded-xl border transition ${
+        disabled
+          ? 'opacity-50 cursor-not-allowed bg-roe-dark/40 border-roe-border/40'
+          : checked
+            ? danger
+              ? 'bg-rose-500/10 border-rose-500/40 cursor-pointer'
+              : 'bg-roe-gold/10 border-roe-gold/40 cursor-pointer'
+            : 'bg-roe-dark/70 border-roe-border/60 hover:border-roe-border cursor-pointer'
+      }`}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.checked)}
+        className={`mt-0.5 w-4 h-4 rounded ${danger ? 'accent-rose-500' : 'accent-roe-gold'}`}
+      />
+      <span className="min-w-0">
+        <span className={`block text-xs font-semibold ${danger ? 'text-rose-300' : 'text-white'}`}>
+          {label}
+        </span>
+        {description && (
+          <span className="block text-[10px] text-roe-textMuted mt-0.5 leading-relaxed">
+            {description}
+          </span>
+        )}
+      </span>
+    </label>
+  );
+}
+
 export default function SettingsPage() {
   const router = useRouter();
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -48,7 +133,9 @@ export default function SettingsPage() {
   const [ticketProviderInfo, setTicketProviderInfo] = useState('ROE-TECH');
   const [ticketValidityDays, setTicketValidityDays] = useState(90);
   const [mariageGratuitNote, setMariageGratuitNote] = useState('MARYAJ GRATIS 1500 GDES');
-  const [mariageGratuitPayout, setMariageGratuitPayout] = useState(1500);
+  const [payoutInputs, setPayoutInputs] = useState<Record<PayoutKey, string>>({
+    ...EMPTY_PAYOUT_INPUTS,
+  });
 
   // Devise
   const [activeCurrency, setActiveCurrency] = useState('HTG');
@@ -64,11 +151,33 @@ export default function SettingsPage() {
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
-  // Remise à zéro de la base de données (Plateforme Vierge)
-  const [resetDeleteVendors, setResetDeleteVendors] = useState(true);
+  // Remise à zéro paramétrable (globale ou ciblée sur un vendeur)
+  const [resetMode, setResetMode] = useState<'GLOBAL' | 'VENDOR'>('GLOBAL');
+  const [resetDeleteVendors, setResetDeleteVendors] = useState(false);
+  const [resetDeleteSalesHistory, setResetDeleteSalesHistory] = useState(true);
+  const [resetDeleteDraws, setResetDeleteDraws] = useState(true);
+  const [resetDeleteBlockedNumbers, setResetDeleteBlockedNumbers] = useState(true);
+  const [resetDeleteAuditLogs, setResetDeleteAuditLogs] = useState(true);
+  const [resetDeleteDevices, setResetDeleteDevices] = useState(false);
+  const [resetDeleteCommissions, setResetDeleteCommissions] = useState(false);
+  const [resetVendorBalances, setResetVendorBalances] = useState(true);
+  const [resetMinBetAmounts, setResetMinBetAmounts] = useState(false);
   const [resetLoading, setResetLoading] = useState(false);
   const [resetResultMessage, setResetResultMessage] = useState<string | null>(null);
   const [showResetConfirmModal, setShowResetConfirmModal] = useState(false);
+
+  // Remise à zéro des données d'un seul vendeur
+  const [resetVendors, setResetVendors] = useState<any[]>([]);
+  const [resetVendorsLoading, setResetVendorsLoading] = useState(false);
+  const [vendorResetId, setVendorResetId] = useState('');
+  const [vendorResetTickets, setVendorResetTickets] = useState(true);
+  const [vendorResetTransactions, setVendorResetTransactions] = useState(true);
+  const [vendorResetBalance, setVendorResetBalance] = useState(true);
+  const [vendorResetDevices, setVendorResetDevices] = useState(false);
+  const [vendorResetCommissions, setVendorResetCommissions] = useState(false);
+  const [vendorResetForce, setVendorResetForce] = useState(false);
+  const [vendorResetLoading, setVendorResetLoading] = useState(false);
+  const [vendorResetResultMessage, setVendorResetResultMessage] = useState<string | null>(null);
 
   const fetchSettings = async () => {
     try {
@@ -87,13 +196,41 @@ export default function SettingsPage() {
           setTicketProviderInfo(res.lottery.ticketProviderInfo || 'ROE-TECH');
           setTicketValidityDays(res.lottery.ticketValidityDays || 90);
           setMariageGratuitNote(res.lottery.mariageGratuitNote || 'MARYAJ GRATIS 1500 GDES');
-          setMariageGratuitPayout(res.lottery.mariageGratuitPayout !== undefined ? Number(res.lottery.mariageGratuitPayout) : 1500);
+
+          const fixedPayouts = res.lottery.fixedPayouts || {};
+          setPayoutInputs({
+            firstLotPayout: fixedPayouts.firstLotPayout !== undefined ? String(fixedPayouts.firstLotPayout) : '',
+            secondLotPayout: fixedPayouts.secondLotPayout !== undefined ? String(fixedPayouts.secondLotPayout) : '',
+            thirdLotPayout: fixedPayouts.thirdLotPayout !== undefined ? String(fixedPayouts.thirdLotPayout) : '',
+            mariagePayout: fixedPayouts.mariagePayout !== undefined ? String(fixedPayouts.mariagePayout) : '',
+            mariageGratuitPayout:
+              fixedPayouts.mariageGratuitPayout !== undefined
+                ? String(fixedPayouts.mariageGratuitPayout)
+                : res.lottery.mariageGratuitPayout !== undefined
+                  ? String(res.lottery.mariageGratuitPayout)
+                  : '',
+            loto3Payout: fixedPayouts.loto3Payout !== undefined ? String(fixedPayouts.loto3Payout) : '',
+            loto4Payout: fixedPayouts.loto4Payout !== undefined ? String(fixedPayouts.loto4Payout) : '',
+            loto5Payout: fixedPayouts.loto5Payout !== undefined ? String(fixedPayouts.loto5Payout) : '',
+          });
         }
       }
     } catch (err: any) {
       console.error('Erreur chargement paramètres:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchResetVendors = async () => {
+    setResetVendorsLoading(true);
+    try {
+      const res = await api.get('/api/v1/admin/vendors?limit=500');
+      setResetVendors(res.items || []);
+    } catch (err: any) {
+      console.error('Erreur chargement vendeurs pour remise à zéro:', err);
+    } finally {
+      setResetVendorsLoading(false);
     }
   };
 
@@ -106,6 +243,12 @@ export default function SettingsPage() {
     fetchSettings();
   }, []);
 
+  useEffect(() => {
+    if (resetMode === 'VENDOR' && resetVendors.length === 0) {
+      fetchResetVendors();
+    }
+  }, [resetMode]);
+
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -113,6 +256,18 @@ export default function SettingsPage() {
     setErrorMessage(null);
 
     try {
+      const payoutPayload: Partial<Record<PayoutKey, number>> = {};
+      for (const field of PAYOUT_FIELDS) {
+        const raw = payoutInputs[field.key];
+        if (raw === '' || raw === null || raw === undefined) continue;
+
+        const amount = Number(raw);
+        if (!Number.isFinite(amount) || amount < 0) {
+          throw new Error(`Montant invalide pour « ${field.label} ».`);
+        }
+        payoutPayload[field.key] = amount;
+      }
+
       await api.patch('/api/v1/settings/lottery', {
         companyName,
         companySlogan,
@@ -125,13 +280,39 @@ export default function SettingsPage() {
         ticketProviderInfo,
         ticketValidityDays: Number(ticketValidityDays),
         mariageGratuitNote,
-        mariageGratuitPayout: Number(mariageGratuitPayout),
+        ...payoutPayload,
       });
 
       setSuccessMessage('✅ Paramètres de la Loterie enregistrés avec succès ! Tous les tickets POS appliqueront ces informations immédiatement.');
       setTimeout(() => setSuccessMessage(null), 5000);
+
+      // Recharger pour afficher les montants réellement enregistrés (et la
+      // mention Mariage Gratis mise à jour côté serveur).
+      await fetchSettings().catch(() => {});
     } catch (err: any) {
       setErrorMessage(err.message || 'Erreur lors de l’enregistrement des paramètres');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetPayouts = async () => {
+    const confirmed = window.confirm(
+      'Revenir aux anciens multiplicateurs de gains par loterie ? Les montants fixes globaux seront supprimés. Les gains déjà calculés sur les anciens tickets ne changent pas.',
+    );
+    if (!confirmed) return;
+
+    setSaving(true);
+    setSuccessMessage(null);
+    setErrorMessage(null);
+    try {
+      await api.patch('/api/v1/settings/payouts/reset', {});
+      setPayoutInputs({ ...EMPTY_PAYOUT_INPUTS });
+      setSuccessMessage('✅ Montants fixes supprimés. Le système utilise de nouveau les multiplicateurs configurés par loterie.');
+      setTimeout(() => setSuccessMessage(null), 6000);
+      await fetchSettings();
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Erreur lors de la réinitialisation des montants fixes.');
     } finally {
       setSaving(false);
     }
@@ -187,19 +368,87 @@ export default function SettingsPage() {
     try {
       const res = await api.post('/api/v1/settings/reset-platform', {
         deleteVendors: resetDeleteVendors,
+        deleteDevices: resetDeleteVendors ? true : resetDeleteDevices,
+        deleteSalesHistory: resetDeleteVendors ? true : resetDeleteSalesHistory,
+        deleteDraws: resetDeleteVendors ? true : resetDeleteDraws,
+        deleteBlockedNumbers: resetDeleteBlockedNumbers,
+        deleteCommissions: resetDeleteVendors ? true : resetDeleteCommissions,
+        deleteAuditLogs: resetDeleteAuditLogs,
+        resetVendorBalances: resetDeleteVendors ? false : resetVendorBalances,
+        resetMinBetAmounts: resetMinBetAmounts,
       });
       setShowResetConfirmModal(false);
       setResetResultMessage(
         res?.message ||
-          '✅ Base de données vidée avec succès ! Toutes les transactions et fiches ont été effacées.',
+          '✅ Remise à zéro effectuée avec succès.',
       );
-      setTimeout(() => setResetResultMessage(null), 10000);
+      setTimeout(() => setResetResultMessage(null), 12000);
     } catch (err: any) {
       setErrorMessage(err.message || 'Erreur lors de la remise à zéro de la base de données.');
     } finally {
       setResetLoading(false);
     }
   };
+
+  const handleResetVendor = async () => {
+    if (!vendorResetId) {
+      setErrorMessage('Sélectionnez un vendeur avant de lancer la remise à zéro.');
+      return;
+    }
+
+    setVendorResetLoading(true);
+    setVendorResetResultMessage(null);
+    setErrorMessage(null);
+
+    try {
+      const res = await api.post(`/api/v1/admin/vendors/${vendorResetId}/reset-data`, {
+        deleteTickets: vendorResetTickets,
+        deleteTransactions: vendorResetTickets ? true : vendorResetTransactions,
+        deleteDevices: vendorResetDevices,
+        resetCommissions: vendorResetCommissions,
+        resetBalance: vendorResetBalance,
+        force: vendorResetForce,
+      });
+      setShowResetConfirmModal(false);
+      setVendorResetResultMessage(
+        res?.message || '✅ Les données du vendeur ont été réinitialisées.',
+      );
+      setTimeout(() => setVendorResetResultMessage(null), 12000);
+      await fetchResetVendors();
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Erreur lors de la remise à zéro du vendeur.');
+    } finally {
+      setVendorResetLoading(false);
+    }
+  };
+
+  const handleConfirmReset = () => {
+    if (resetMode === 'GLOBAL') {
+      handleResetPlatform();
+    } else {
+      handleResetVendor();
+    }
+  };
+
+  const selectedResetVendor = resetVendors.find((vendor) => vendor.id === vendorResetId);
+
+  const globalResetHasAction =
+    resetDeleteVendors ||
+    resetDeleteSalesHistory ||
+    resetDeleteDraws ||
+    resetDeleteBlockedNumbers ||
+    resetDeleteAuditLogs ||
+    resetDeleteDevices ||
+    resetDeleteCommissions ||
+    resetVendorBalances ||
+    resetMinBetAmounts;
+
+  const vendorResetHasAction =
+    vendorResetTickets ||
+    vendorResetTransactions ||
+    vendorResetBalance ||
+    vendorResetDevices ||
+    vendorResetCommissions;
 
   return (
     <div className="min-h-screen bg-roe-dark text-white font-sans flex">
@@ -523,42 +772,18 @@ export default function SettingsPage() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold text-roe-textMuted mb-1.5 flex items-center justify-between">
-                      <span>Montant Gain Mariage Gratuit ({activeCurrency})</span>
-                      <span className="text-[10px] text-emerald-400 font-semibold">Attribué au Gagnant</span>
-                    </label>
-                    <input
-                      type="number"
-                      min="0"
-                      step="50"
-                      placeholder="1500"
-                      value={mariageGratuitPayout}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setMariageGratuitPayout(val);
-                        if (mariageGratuitNote.startsWith('MARYAJ GRATIS')) {
-                          setMariageGratuitNote(`MARYAJ GRATIS ${val} GDES`);
-                        }
-                      }}
-                      className="w-full bg-roe-dark border border-roe-border/70 rounded-xl px-3.5 py-2.5 text-xs font-mono font-bold text-white focus:outline-none focus:border-roe-gold"
-                    />
-                    <p className="text-[10px] text-gray-400 mt-1">Montant automatique crédité si un mariage gratuit généré est gagnant lors d'un tirage.</p>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-roe-textMuted mb-1.5">
-                      Mention Spéciale sur Ticket
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Ex: MARYAJ GRATIS 1500 GDES"
-                      value={mariageGratuitNote}
-                      onChange={(e) => setMariageGratuitNote(e.target.value)}
-                      className="w-full bg-roe-dark border border-roe-border/70 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-roe-gold"
-                    />
-                    <p className="text-[10px] text-gray-400 mt-1">Mention imprimée en bas de chaque fiche remise au client.</p>
-                  </div>
+                <div>
+                  <label className="block text-xs font-bold text-roe-textMuted mb-1.5">
+                    Mention Spéciale sur Ticket
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ex: MARYAJ GRATIS 1500 GDES"
+                    value={mariageGratuitNote}
+                    onChange={(e) => setMariageGratuitNote(e.target.value)}
+                    className="w-full bg-roe-dark border border-roe-border/70 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-roe-gold"
+                  />
+                  <p className="text-[10px] text-gray-400 mt-1">Mention imprimée en bas de chaque fiche remise au client.</p>
                 </div>
 
                 <div>
@@ -587,22 +812,116 @@ export default function SettingsPage() {
                   />
                 </div>
               </div>
+
+              {/* Carte 3 : Montants fixes des gains par jeu */}
+              <div className="bg-roe-surface p-5 sm:p-6 rounded-2xl border border-roe-gold/50 space-y-4 shadow-xl">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-sm sm:text-base font-bold text-roe-gold flex items-center gap-2">
+                    <Sparkles size={18} /> Montants Fixes des Gains par Jeu
+                  </h2>
+                  <span className="text-[10px] font-bold text-roe-gold bg-roe-gold/15 px-2.5 py-1 rounded-lg border border-roe-gold/40 whitespace-nowrap">
+                    Global · {activeCurrency}
+                  </span>
+                </div>
+
+                <p className="text-xs text-roe-textMuted leading-relaxed">
+                  Saisissez le montant exact versé au gagnant, quelle que soit la mise du client.
+                  Ces montants s'appliquent aux 6 loteries. Un champ vide conserve le montant
+                  déjà enregistré (ou l'ancien calcul par multiplicateur s'il n'y en a pas encore).
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {PAYOUT_FIELDS.map((field) => (
+                    <div key={field.key} className="p-3 rounded-xl bg-roe-dark/70 border border-roe-border/60">
+                      <label className="block text-xs font-bold text-white mb-1.5">
+                        {field.label}
+                      </label>
+                      <div className="flex items-center bg-roe-surface border border-roe-border/70 rounded-xl px-3 py-2 focus-within:border-roe-gold">
+                        <input
+                          type="number"
+                          min="0"
+                          step="50"
+                          placeholder={field.placeholder}
+                          value={payoutInputs[field.key]}
+                          onChange={(e) =>
+                            setPayoutInputs((prev) => ({
+                              ...prev,
+                              [field.key]: e.target.value,
+                            }))
+                          }
+                          className="w-full bg-transparent text-xs font-mono font-bold text-white focus:outline-none"
+                        />
+                        <span className="text-[10px] font-bold text-roe-textMuted ml-2">
+                          {activeCurrency}
+                        </span>
+                      </div>
+                      <p className="text-[10px] text-gray-400 mt-1">{field.hint}</p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-2">
+                  <AlertTriangle size={15} className="text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    Les tickets déjà publiés ne sont pas recalculés. Le nouveau montant s'applique
+                    aux prochains tirages publiés. Vérifiez les montants avant d'enregistrer.
+                  </span>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleResetPayouts}
+                    disabled={saving}
+                    className="px-4 py-2 rounded-xl bg-roe-dark border border-roe-border/70 text-roe-textMuted hover:text-white text-xs font-bold transition disabled:opacity-50"
+                  >
+                    Revenir aux anciens multiplicateurs
+                  </button>
+                </div>
+              </div>
             </form>
 
-            {/* Carte 3 : Remise à Zéro de la Base de Données (Plateforme Vierge) */}
+            {/* Carte 4 : Remise à Zéro Paramétrable */}
             <div className="bg-roe-surface p-5 sm:p-6 rounded-2xl border border-rose-500/40 space-y-4 shadow-xl">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <h2 className="text-sm sm:text-base font-bold text-rose-400 flex items-center gap-2">
-                  <Trash2 size={18} /> Remise à Zéro de la Base de Données (Plateforme Vierge)
+                  <Trash2 size={18} /> Remise à Zéro Paramétrable
                 </h2>
-                <span className="text-[11px] font-bold text-rose-400 bg-rose-500/15 px-2.5 py-1 rounded-lg border border-rose-500/30">
-                  Production
+                <span className="text-[11px] font-bold text-rose-400 bg-rose-500/15 px-2.5 py-1 rounded-lg border border-rose-500/30 whitespace-nowrap">
+                  Zone sensible
                 </span>
               </div>
 
               <p className="text-xs text-roe-textMuted leading-relaxed">
-                Effacez toutes les transactions financières, toutes les fiches vendues/annulées/payées, les anciens tirages, les numéros bloqués et les journaux d'audit afin de livrer une plateforme propre et vierge.
+                Choisissez ce qui doit être effacé. Le compte Super Admin et les loteries officielles
+                sont toujours conservés. Vous pouvez réinitialiser toute la plateforme en gardant les
+                vendeurs, ou cibler uniquement les données d'un vendeur.
               </p>
+
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-roe-dark/70 border border-roe-border/60">
+                <button
+                  type="button"
+                  onClick={() => setResetMode('GLOBAL')}
+                  className={`px-3 py-2 rounded-lg text-xs font-bold transition ${
+                    resetMode === 'GLOBAL'
+                      ? 'bg-rose-600 text-white shadow'
+                      : 'text-roe-textMuted hover:text-white'
+                  }`}
+                >
+                  Toute la plateforme
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResetMode('VENDOR')}
+                  className={`px-3 py-2 rounded-lg text-xs font-bold transition ${
+                    resetMode === 'VENDOR'
+                      ? 'bg-amber-500 text-roe-bg shadow'
+                      : 'text-roe-textMuted hover:text-white'
+                  }`}
+                >
+                  Un seul vendeur
+                </button>
+              </div>
 
               {resetResultMessage && (
                 <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-center gap-2.5">
@@ -611,60 +930,299 @@ export default function SettingsPage() {
                 </div>
               )}
 
-              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-roe-dark/80 border border-roe-border/60 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={resetDeleteVendors}
-                  onChange={(e) => setResetDeleteVendors(e.target.checked)}
-                  className="w-4 h-4 accent-rose-500 rounded"
-                />
-                <span className="text-xs text-white font-semibold">
-                  Supprimer également tous les comptes Vendeurs & Terminaux de test (Conserver uniquement le Super Admin et les 6 Loteries officielles)
-                </span>
-              </label>
+              {vendorResetResultMessage && (
+                <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-center gap-2.5">
+                  <CheckCircle2 size={16} className="flex-shrink-0" />
+                  <span>{vendorResetResultMessage}</span>
+                </div>
+              )}
 
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setShowResetConfirmModal(true)}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs shadow-lg transition"
-                >
-                  <Trash2 size={14} />
-                  Vider la Base de Données & Effacer les Transactions
-                </button>
-              </div>
+              {resetMode === 'GLOBAL' ? (
+                <div className="space-y-3">
+                  <ResetOption
+                    checked={resetDeleteVendors}
+                    onChange={(checked) => {
+                      setResetDeleteVendors(checked);
+                      if (checked) {
+                        setResetDeleteSalesHistory(true);
+                        setResetDeleteDraws(true);
+                      }
+                    }}
+                    danger
+                    label="Supprimer aussi tous les comptes vendeurs"
+                    description="Les utilisateurs vendeurs, terminaux, tickets, transactions et commissions liés seront supprimés."
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <ResetOption
+                      checked={resetDeleteSalesHistory || resetDeleteVendors}
+                      onChange={(checked) => {
+                        setResetDeleteSalesHistory(checked);
+                        if (!checked) setResetDeleteDraws(false);
+                      }}
+                      disabled={resetDeleteVendors}
+                      label="Historique des ventes"
+                      description={
+                        resetDeleteVendors
+                          ? 'Obligatoire lors de la suppression des vendeurs.'
+                          : 'Supprime tous les tickets et toutes les transactions.'
+                      }
+                    />
+                    <ResetOption
+                      checked={resetDeleteDraws || resetDeleteVendors}
+                      onChange={(checked) => {
+                        setResetDeleteDraws(checked);
+                        if (checked) setResetDeleteSalesHistory(true);
+                      }}
+                      disabled={resetDeleteVendors || !resetDeleteSalesHistory}
+                      label="Tirages"
+                      description={
+                        resetDeleteSalesHistory || resetDeleteVendors
+                          ? 'Supprime tous les tirages et leurs résultats.'
+                          : 'Nécessite la suppression de l’historique des ventes.'
+                      }
+                    />
+                    <ResetOption
+                      checked={resetDeleteBlockedNumbers}
+                      onChange={setResetDeleteBlockedNumbers}
+                      label="Numéros bloqués"
+                      description="Supprime les blocages et plafonds par numéro."
+                    />
+                    <ResetOption
+                      checked={resetDeleteAuditLogs}
+                      onChange={setResetDeleteAuditLogs}
+                      label="Journaux d’audit"
+                      description="Purge l’historique des actions administratives."
+                    />
+                    {!resetDeleteVendors && (
+                      <>
+                        <ResetOption
+                          checked={resetVendorBalances}
+                          onChange={setResetVendorBalances}
+                          label="Soldes vendeurs"
+                          description="Remet le solde disponible de chaque vendeur à 0 G."
+                        />
+                        <ResetOption
+                          checked={resetDeleteDevices}
+                          onChange={setResetDeleteDevices}
+                          label="Terminaux Android"
+                          description="Les vendeurs devront réassocier leur terminal."
+                        />
+                        <ResetOption
+                          checked={resetDeleteCommissions}
+                          onChange={setResetDeleteCommissions}
+                          label="Taux de commission"
+                          description="Supprime les taux personnalisés par vendeur."
+                        />
+                      </>
+                    )}
+                    <ResetOption
+                      checked={resetMinBetAmounts}
+                      onChange={setResetMinBetAmounts}
+                      label="Mises minimum à 1 G"
+                      description="Écrase les mises minimum configurées sur chaque jeu."
+                    />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setShowResetConfirmModal(true)}
+                      disabled={!globalResetHasAction || resetLoading}
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <Trash2 size={14} />
+                      Lancer la remise à zéro globale
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold text-roe-textMuted mb-1.5">
+                      Vendeur à réinitialiser
+                    </label>
+                    <select
+                      value={vendorResetId}
+                      onChange={(e) => setVendorResetId(e.target.value)}
+                      className="w-full bg-roe-dark border border-roe-border/70 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-amber-400"
+                    >
+                      <option value="">
+                        {resetVendorsLoading ? 'Chargement des vendeurs...' : 'Sélectionnez un vendeur...'}
+                      </option>
+                      {resetVendors.map((vendor) => (
+                        <option key={vendor.id} value={vendor.id}>
+                          {vendor.vendorCode} — {vendor.fullName}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedResetVendor && (
+                      <p className="text-[11px] text-roe-textMuted mt-1.5">
+                        Solde actuel :{' '}
+                        <span className="font-mono font-bold text-roe-gold">
+                          {Number(selectedResetVendor.currentBalance || 0).toFixed(2)} {activeCurrency}
+                        </span>
+                        {Number(selectedResetVendor.unpaidPrizesAmount || 0) > 0 && (
+                          <span className="text-amber-300 font-bold">
+                            {' '}• Gains impayés :{' '}
+                            {Number(selectedResetVendor.unpaidPrizesAmount).toFixed(2)} {activeCurrency}
+                          </span>
+                        )}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <ResetOption
+                      checked={vendorResetTickets}
+                      onChange={setVendorResetTickets}
+                      label="Tickets du vendeur"
+                      description="Supprime toutes ses fiches de vente."
+                    />
+                    <ResetOption
+                      checked={vendorResetTickets || vendorResetTransactions}
+                      onChange={setVendorResetTransactions}
+                      disabled={vendorResetTickets}
+                      label="Transactions du vendeur"
+                      description={
+                        vendorResetTickets
+                          ? 'Inclus automatiquement avec la suppression des tickets.'
+                          : 'Supprime son grand livre financier.'
+                      }
+                    />
+                    <ResetOption
+                      checked={vendorResetBalance}
+                      onChange={setVendorResetBalance}
+                      label="Remettre le solde à 0 G"
+                      description="Le solde disponible du vendeur sera remis à zéro."
+                    />
+                    <ResetOption
+                      checked={vendorResetDevices}
+                      onChange={setVendorResetDevices}
+                      label="Supprimer ses terminaux"
+                      description="Révoque l’accès des appareils liés à ce vendeur."
+                    />
+                    <ResetOption
+                      checked={vendorResetCommissions}
+                      onChange={setVendorResetCommissions}
+                      label="Taux de commission"
+                      description="Supprime ses taux personnalisés."
+                    />
+                    <ResetOption
+                      checked={vendorResetForce}
+                      onChange={setVendorResetForce}
+                      danger
+                      label="Forcer malgré les gains impayés"
+                      description="Supprime aussi les gains gagnants non encore payés."
+                    />
+                  </div>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setShowResetConfirmModal(true)}
+                      disabled={!vendorResetId || !vendorResetHasAction || vendorResetLoading}
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-roe-bg font-black text-xs shadow-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <Trash2 size={14} />
+                      Réinitialiser ce vendeur
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {showResetConfirmModal && (
               <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-                <div className="bg-roe-surface border border-rose-500/50 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+                <div className="bg-roe-surface border border-rose-500/50 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
                   <div className="flex items-center gap-3 text-rose-400">
                     <AlertTriangle size={26} />
                     <h3 className="text-base font-black text-white">
-                      Confirmer la Remise à Zéro ?
+                      {resetMode === 'GLOBAL'
+                        ? 'Confirmer la Réinitialisation Globale ?'
+                        : 'Confirmer la Réinitialisation du Vendeur ?'}
                     </h3>
                   </div>
-                  <p className="text-xs text-roe-textMuted leading-relaxed">
-                    Cette action va supprimer définitivement toutes les transactions, tous les tickets, l'historique des tirages de test{resetDeleteVendors ? ' ainsi que tous les comptes vendeurs de test' : ' et remettre les soldes vendeurs à 0 HTG'}.
-                    Le compte Super Admin et les 6 loteries officielles seront conservés.
-                  </p>
+
+                  {resetMode === 'GLOBAL' ? (
+                    <div className="space-y-3 text-xs text-roe-textMuted leading-relaxed">
+                      <p>
+                        {resetDeleteVendors
+                          ? 'Cette action va supprimer définitivement les comptes vendeurs sélectionnés et les données choisies ci-dessous.'
+                          : 'Les comptes vendeurs seront conservés. Les données suivantes seront traitées :'}
+                      </p>
+                      <ul className="list-disc pl-5 space-y-1">
+                        {resetDeleteVendors && <li className="text-rose-300 font-bold">Suppression de tous les comptes vendeurs et utilisateurs vendeurs</li>}
+                        {(resetDeleteSalesHistory || resetDeleteVendors) && <li>Suppression de tous les tickets et transactions</li>}
+                        {(resetDeleteDraws || resetDeleteVendors) && <li>Suppression de tous les tirages et résultats</li>}
+                        {resetDeleteBlockedNumbers && <li>Suppression des numéros bloqués et plafonds</li>}
+                        {resetDeleteAuditLogs && <li>Purge des journaux d’audit</li>}
+                        {resetDeleteDevices && <li>Suppression des terminaux Android</li>}
+                        {resetDeleteCommissions && <li>Suppression des taux de commission personnalisés</li>}
+                        {!resetDeleteVendors && resetVendorBalances && <li>Remise à 0 G des soldes vendeurs</li>}
+                        {resetMinBetAmounts && <li>Mise minimum réappliquée à 1 G sur tous les jeux</li>}
+                      </ul>
+                      {resetDeleteVendors && (
+                        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 font-semibold">
+                          Les vendeurs supprimés ne pourront plus se connecter. Cette action est irréversible.
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-3 text-xs text-roe-textMuted leading-relaxed">
+                      <p>
+                        Vendeur ciblé :{' '}
+                        <span className="font-bold text-white">
+                          {selectedResetVendor
+                            ? `${selectedResetVendor.vendorCode} — ${selectedResetVendor.fullName}`
+                            : 'Aucun vendeur sélectionné'}
+                        </span>
+                      </p>
+                      <ul className="list-disc pl-5 space-y-1">
+                        {vendorResetTickets && <li>Suppression des tickets du vendeur</li>}
+                        {(vendorResetTickets || vendorResetTransactions) && (
+                          <li>Suppression des transactions du vendeur</li>
+                        )}
+                        {vendorResetBalance && <li>Solde disponible remis à 0 G</li>}
+                        {vendorResetDevices && <li>Suppression des terminaux liés</li>}
+                        {vendorResetCommissions && <li>Suppression des taux de commission personnalisés</li>}
+                        {vendorResetForce && <li className="text-rose-300 font-bold">Forçage des gains impayés</li>}
+                      </ul>
+                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 font-semibold">
+                        Le compte vendeur, son identifiant et son mot de passe seront conservés.
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex justify-end gap-3 pt-2">
                     <button
                       type="button"
                       onClick={() => setShowResetConfirmModal(false)}
-                      disabled={resetLoading}
-                      className="px-4 py-2 rounded-xl bg-roe-dark border border-roe-border text-xs font-bold text-white hover:bg-white/5"
+                      disabled={resetLoading || vendorResetLoading}
+                      className="px-4 py-2 rounded-xl bg-roe-dark border border-roe-border text-xs font-bold text-white hover:bg-white/5 disabled:opacity-50"
                     >
                       Annuler
                     </button>
                     <button
                       type="button"
-                      onClick={handleResetPlatform}
-                      disabled={resetLoading}
-                      className="flex items-center gap-2 px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black shadow-lg"
+                      onClick={handleConfirmReset}
+                      disabled={
+                        resetLoading ||
+                        vendorResetLoading ||
+                        (resetMode === 'VENDOR' && !vendorResetId)
+                      }
+                      className="flex items-center gap-2 px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black shadow-lg disabled:opacity-50"
                     >
-                      {resetLoading ? <RefreshCw size={14} className="animate-spin" /> : <Trash2 size={14} />}
-                      {resetLoading ? 'Nettoyage en cours...' : 'Oui, Vider Maintenant'}
+                      {resetLoading || vendorResetLoading ? (
+                        <RefreshCw size={14} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={14} />
+                      )}
+                      {resetLoading || vendorResetLoading
+                        ? 'Traitement en cours...'
+                        : resetMode === 'GLOBAL'
+                          ? 'Oui, lancer la remise à zéro'
+                          : 'Oui, réinitialiser ce vendeur'}
                     </button>
                   </div>
                 </div>

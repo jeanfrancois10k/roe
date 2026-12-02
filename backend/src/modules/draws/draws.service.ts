@@ -12,6 +12,7 @@ import * as crypto from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { SettingsService } from '../settings/settings.service';
 import { DrawEvaluatorService } from './draw-evaluator.service';
 import { CreateDrawDto } from './dto/create-draw.dto';
 import { SetResultsDto, WinningResultsDto } from './dto/set-results.dto';
@@ -179,6 +180,7 @@ export class DrawsService implements OnModuleInit, OnModuleDestroy {
     private readonly realtimeGateway: RealtimeGateway,
     private readonly evaluator: DrawEvaluatorService,
     private readonly configService: ConfigService,
+    private readonly settingsService: SettingsService,
   ) {
     this.validationSecret =
       this.configService.get<string>('DRAW_VALIDATION_SECRET') ||
@@ -1153,6 +1155,30 @@ export class DrawsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Fusionne les règles du jeu avec les montants fixes globaux définis par
+   * l'admin. Si aucun montant fixe n'est configuré, l'évaluateur conserve
+   * exactement l'ancien calcul par multiplicateur.
+   */
+  private async buildEffectiveEvaluationRules(gameRulesJson: unknown) {
+    const baseRules =
+      typeof gameRulesJson === 'object' && gameRulesJson !== null
+        ? (gameRulesJson as Record<string, any>)
+        : {};
+
+    const { fixedPayouts, mariageGratuitPayout } =
+      await this.settingsService.getEffectiveGamePayouts();
+
+    return {
+      ...baseRules,
+      fixedPayouts,
+      // Rétrocompatibilité : l'ancien réglage reste utilisé si le nouveau
+      // montant global de Mariage Gratis n'a pas encore été renseigné.
+      mariageGratisPayout:
+        fixedPayouts?.mariageGratuitPayout ?? mariageGratuitPayout,
+    };
+  }
+
+  /**
    * Publication officielle scellée du tirage & Évaluation batch des tickets
    */
   async publishDraw(id: string, adminId: string) {
@@ -1211,14 +1237,7 @@ export class DrawsService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
-    const gratisPayoutSetting = await this.prisma.systemSetting.findUnique({
-      where: { key: 'MARIAGE_GRATUIT_PAYOUT' },
-    });
-    const customGratisPayout = gratisPayoutSetting?.value ? Number(gratisPayoutSetting.value) : 1500;
-    const effectiveRules = {
-      ...(typeof draw.game.gameRules === 'object' && draw.game.gameRules !== null ? draw.game.gameRules : {}),
-      mariageGratisPayout: customGratisPayout,
-    };
+    const effectiveRules = await this.buildEffectiveEvaluationRules(draw.game.gameRules);
 
     let totalWinners = 0;
     let totalWonAmount = 0;
@@ -1359,14 +1378,7 @@ export class DrawsService implements OnModuleInit, OnModuleDestroy {
     let newWinnersCount = 0;
     let newWonTotal = 0;
 
-    const gratisPayoutSetting = await this.prisma.systemSetting.findUnique({
-      where: { key: 'MARIAGE_GRATUIT_PAYOUT' },
-    });
-    const customGratisPayout = gratisPayoutSetting?.value ? Number(gratisPayoutSetting.value) : 1500;
-    const effectiveRules = {
-      ...(typeof draw.game.gameRules === 'object' && draw.game.gameRules !== null ? draw.game.gameRules : {}),
-      mariageGratisPayout: customGratisPayout,
-    };
+    const effectiveRules = await this.buildEffectiveEvaluationRules(draw.game.gameRules);
 
     for (const ticket of tickets) {
       const grids = ticket.playedGrids as any[];

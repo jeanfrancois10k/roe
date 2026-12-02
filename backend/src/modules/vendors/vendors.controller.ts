@@ -21,6 +21,7 @@ import { ResetCredentialsDto } from './dto/reset-credentials.dto';
 import { VendorQueryDto } from './dto/vendor-query.dto';
 import { AssignDeviceDto } from './dto/assign-device.dto';
 import { BalanceAdjustmentDto } from './dto/balance-adjustment.dto';
+import { ResetVendorDataDto } from './dto/reset-vendor-data.dto';
 import { Role, TransactionType } from '@prisma/client';
 
 @Controller('api/v1/admin/vendors')
@@ -75,6 +76,16 @@ export class VendorsController {
     @CurrentUser('id') adminId: string,
   ) {
     return this.vendorsService.adjustBalance(id, dto, adminId);
+  }
+
+  @Post(':id/reset-data')
+  @HttpCode(HttpStatus.OK)
+  async resetData(
+    @Param('id') id: string,
+    @Body() dto: ResetVendorDataDto,
+    @CurrentUser('id') adminId: string,
+  ) {
+    return this.vendorsService.resetVendorData(id, dto, adminId);
   }
 
   @Post(':id/devices')

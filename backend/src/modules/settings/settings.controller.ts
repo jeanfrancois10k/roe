@@ -3,6 +3,8 @@ import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagg
 import { SettingsService } from './settings.service';
 import { UpdateCurrencyDto } from './dto/update-currency.dto';
 import { UpdateLotterySettingsDto } from './dto/update-lottery-settings.dto';
+import { GameFixedPayoutsDto } from './dto/update-game-payouts.dto';
+import { ResetPlatformDto } from './dto/reset-platform.dto';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Role } from '@prisma/client';
@@ -43,6 +45,28 @@ export class SettingsController {
     return this.settingsService.updateLotterySettings(dto, userId);
   }
 
+  @Patch('payouts')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @ApiOperation({ summary: 'Définir les montants fixes de gains pour chaque jeu (global)' })
+  @ApiResponse({ status: 200, description: 'Montants fixes enregistrés avec succès.' })
+  async updateGamePayouts(@Body() dto: GameFixedPayoutsDto, @Request() req: any) {
+    const userId = req.user?.id || req.user?.userId;
+    return this.settingsService.updateGameFixedPayouts(dto, userId);
+  }
+
+  @Patch('payouts/reset')
+  @ApiBearerAuth()
+  @UseGuards(RolesGuard)
+  @Roles(Role.SUPER_ADMIN, Role.ADMIN)
+  @ApiOperation({ summary: 'Revenir aux anciens multiplicateurs de gains par loterie' })
+  @ApiResponse({ status: 200, description: 'Montants fixes réinitialisés avec succès.' })
+  async resetGamePayouts(@Request() req: any) {
+    const userId = req.user?.id || req.user?.userId;
+    return this.settingsService.resetGameFixedPayouts(userId);
+  }
+
   @Public()
   @Get('app/update')
   @ApiOperation({ summary: 'Vérifie la disponibilité d\'une nouvelle version de l\'application Android' })
@@ -55,11 +79,13 @@ export class SettingsController {
   @ApiBearerAuth()
   @UseGuards(RolesGuard)
   @Roles(Role.SUPER_ADMIN, Role.ADMIN)
-  @ApiOperation({ summary: 'Vider la base de données (transactions, tickets, tirages et vendeurs de test) pour une plateforme vierge' })
+  @ApiOperation({
+    summary:
+      'Remise à zéro paramétrable de la plateforme (conserver ou supprimer les vendeurs, choisir les données à effacer)',
+  })
   @ApiResponse({ status: 200, description: 'Plateforme remise à zéro avec succès.' })
-  async resetPlatform(@Body() body: { deleteVendors?: boolean }, @Request() req: any) {
+  async resetPlatform(@Body() dto: ResetPlatformDto, @Request() req: any) {
     const userId = req.user?.id || req.user?.userId;
-    const deleteVendors = body?.deleteVendors !== undefined ? Boolean(body.deleteVendors) : true;
-    return this.settingsService.resetPlatformData(userId, deleteVendors);
+    return this.settingsService.resetPlatformData(userId, dto);
   }
 }

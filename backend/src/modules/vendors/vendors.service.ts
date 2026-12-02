@@ -16,6 +16,7 @@ import { ResetCredentialsDto } from './dto/reset-credentials.dto';
 import { VendorQueryDto } from './dto/vendor-query.dto';
 import { AssignDeviceDto } from './dto/assign-device.dto';
 import { BalanceAdjustmentDto } from './dto/balance-adjustment.dto';
+import { ResetVendorDataDto } from './dto/reset-vendor-data.dto';
 import { Role, VendorStatus, DeviceStatus, TransactionType, TicketStatus, TicketPayoutStatus, Prisma } from '@prisma/client';
 import { createHaitiDate, getHaitiDateParts } from '../draws/draws.service';
 
@@ -928,6 +929,201 @@ export class VendorsService {
     return {
       success: true,
       message: `Le vendeur ${vendor.vendorCode} (${vendor.fullName}) a été définitivement supprimé.`,
+    };
+  }
+
+  /**
+   * Remise à zéro des données d'un seul vendeur.
+   *
+   * Ne supprime jamais le compte vendeur ni son utilisateur. Permet de choisir
+   * les données à effacer (tickets, transactions, terminaux, commissions) et
+   * de remettre ou non le solde à 0 G.
+   *
+   * Sécurité financière : si le vendeur possède des gains gagnants non payés,
+   * l'opération est refusée tant que `force` n'est pas explicitement demandé.
+   */
+  async resetVendorData(
+    vendorId: string,
+    dto: ResetVendorDataDto = {},
+    adminId?: string,
+  ) {
+    const vendor = await this.prisma.vendor.findUnique({
+      where: { id: vendorId },
+      include: { user: { select: { id: true } } },
+    });
+
+    if (!vendor) {
+      throw new NotFoundException('Vendeur introuvable');
+    }
+
+    const deleteTickets = dto.deleteTickets ?? true;
+    // Les transactions référencent les tickets : on force leur suppression
+    // lorsque les tickets sont supprimés pour éviter une violation de FK.
+    const deleteTransactions = deleteTickets
+      ? true
+      : dto.deleteTransactions ?? false;
+    const deleteDevices = dto.deleteDevices ?? false;
+    const resetCommissions = dto.resetCommissions ?? false;
+    const resetBalance = dto.resetBalance ?? true;
+    const force = dto.force ?? false;
+
+    const unpaidWinners = await this.prisma.ticket.aggregate({
+      where: {
+        vendorId,
+        status: TicketStatus.CONFIRMED,
+        isWinner: true,
+        payoutStatus: TicketPayoutStatus.UNPAID,
+      },
+      _sum: { wonAmount: true },
+      _count: { _all: true },
+    });
+
+    const unpaidPrizesAmount = Number(unpaidWinners._sum?.wonAmount || 0);
+    const unpaidPrizesCount = unpaidWinners._count?._all || 0;
+
+    if (unpaidPrizesAmount > 0 && !force) {
+      throw new BadRequestException(
+        `Ce vendeur possède ${unpaidPrizesCount} gain(s) gagnant(s) non payé(s) pour ${unpaidPrizesAmount.toFixed(
+          2,
+        )} G. Confirmez explicitement le forçage pour les supprimer.`,
+      );
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      let transactionsDeleted = 0;
+      let ticketsDeleted = 0;
+      let detachedTransactions = 0;
+
+      if (deleteTickets) {
+        const vendorTickets = await tx.ticket.findMany({
+          where: { vendorId },
+          select: { id: true },
+        });
+        const ticketIds = vendorTickets.map((ticket) => ticket.id);
+
+        if (deleteTransactions) {
+          transactionsDeleted = (
+            await tx.transaction.deleteMany({ where: { vendorId } })
+          ).count;
+        }
+
+        // Un ticket peut avoir été payé par un autre vendeur. Pour supprimer
+        // le ticket sans effacer le grand livre de l'autre vendeur, on détache
+        // simplement la référence au ticket.
+        if (ticketIds.length > 0) {
+          detachedTransactions = (
+            await tx.transaction.updateMany({
+              where: {
+                ticketId: { in: ticketIds },
+                vendorId: { not: vendorId },
+              },
+              data: { ticketId: null },
+            })
+          ).count;
+        }
+
+        ticketsDeleted = (
+          await tx.ticket.deleteMany({ where: { vendorId } })
+        ).count;
+      } else if (deleteTransactions) {
+        transactionsDeleted = (
+          await tx.transaction.deleteMany({ where: { vendorId } })
+        ).count;
+      }
+
+      const devicesDeleted = deleteDevices
+        ? (await tx.device.deleteMany({ where: { vendorId } })).count
+        : 0;
+
+      const commissionsDeleted = resetCommissions
+        ? (await tx.commission.deleteMany({ where: { vendorId } })).count
+        : 0;
+
+      const balanceBefore = Number(vendor.currentBalance);
+      let balanceAfter = balanceBefore;
+      if (resetBalance) {
+        const updated = await tx.vendor.update({
+          where: { id: vendorId },
+          data: {
+            currentBalance: 0,
+            lastActivityAt: null,
+            lastSyncAt: null,
+          },
+        });
+        balanceAfter = Number(updated.currentBalance ?? 0);
+      }
+
+      let sessionsRevoked = 0;
+      if (deleteDevices && vendor.userId) {
+        sessionsRevoked = (
+          await tx.refreshToken.updateMany({
+            where: { userId: vendor.userId, revokedAt: null },
+            data: { revokedAt: new Date() },
+          })
+        ).count;
+      }
+
+      return {
+        vendorId,
+        vendorCode: vendor.vendorCode,
+        vendorName: vendor.fullName,
+        ticketsDeleted,
+        transactionsDeleted,
+        detachedTransactions,
+        devicesDeleted,
+        commissionsDeleted,
+        sessionsRevoked,
+        balanceBefore,
+        balanceAfter,
+        resetBalance,
+        unpaidPrizesAmount,
+        unpaidPrizesCount,
+        forced: unpaidPrizesAmount > 0 && force,
+      };
+    });
+
+    if (deleteDevices) {
+      try {
+        this.realtimeGateway.notifyVendorSuspension(
+          vendorId,
+          'Terminal supprimé lors de la remise à zéro des données du vendeur.',
+        );
+      } catch {}
+    }
+
+    if (resetBalance) {
+      try {
+        this.realtimeGateway.notifyVendorBalanceUpdated?.(
+          vendorId,
+          result.balanceAfter,
+          result.balanceAfter - result.balanceBefore,
+          'Remise à zéro des données du vendeur',
+        );
+      } catch {}
+    }
+
+    await this.auditService.log({
+      userId: adminId,
+      action: 'VENDOR_DATA_RESET',
+      resource: `Vendor:${vendor.vendorCode}`,
+      oldPayload: {
+        vendorCode: vendor.vendorCode,
+        fullName: vendor.fullName,
+        balanceBefore: result.balanceBefore,
+        unpaidPrizesAmount,
+        unpaidPrizesCount,
+      },
+      newPayload: result,
+    });
+
+    this.logger.warn(
+      `🧹 Données du vendeur ${vendor.vendorCode} réinitialisées : ${JSON.stringify(result)}`,
+    );
+
+    return {
+      success: true,
+      message: `Les données du vendeur ${vendor.vendorCode} (${vendor.fullName}) ont été réinitialisées. Le compte vendeur est conservé.`,
+      details: result,
     };
   }
 

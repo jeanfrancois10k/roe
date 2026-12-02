@@ -272,7 +272,7 @@ describe('TicketsService (Règles Critiques & Sécurité Transactionnelle)', () 
   });
 
   describe('payTicketPrize (Anti-Double Paiement & Écriture Ledger)', () => {
-    it('doit créditer le vendeur, créer une écriture PRIZE_PAYOUT et sceller le ticket en PAID', async () => {
+    it('doit débiter le vendeur, créer une écriture PRIZE_PAYOUT et sceller le ticket en PAID', async () => {
       prismaMock.vendor.findUnique.mockResolvedValue({
         id: 'v-1',
         status: VendorStatus.ACTIVE,
@@ -329,14 +329,14 @@ describe('TicketsService (Règles Critiques & Sécurité Transactionnelle)', () 
       );
 
       expect(res.success).toBe(true);
-      expect(res.vendor.newBalance).toBe(1500);
+      expect(res.vendor.newBalance).toBe(500);
       expect(prismaMock.transaction.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             type: TransactionType.PRIZE_PAYOUT,
-            amount: 500,
+            amount: -500,
             balanceBefore: 1000,
-            balanceAfter: 1500,
+            balanceAfter: 500,
           }),
         }),
       );

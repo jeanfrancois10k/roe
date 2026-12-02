@@ -1,9 +1,67 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { UpdateCurrencyDto } from './dto/update-currency.dto';
 import { UpdateLotterySettingsDto } from './dto/update-lottery-settings.dto';
+import { GameFixedPayoutsDto } from './dto/update-game-payouts.dto';
 import { Currency, Role } from '@prisma/client';
+
+export const GAME_FIXED_PAYOUTS_KEY = 'GAME_FIXED_PAYOUTS';
+
+export interface GameFixedPayouts {
+  firstLotPayout?: number;
+  secondLotPayout?: number;
+  thirdLotPayout?: number;
+  mariagePayout?: number;
+  mariageGratuitPayout?: number;
+  loto3Payout?: number;
+  loto4Payout?: number;
+  loto5Payout?: number;
+}
+
+export interface EffectiveGamePayouts {
+  fixedPayouts: GameFixedPayouts | null;
+  mariageGratuitPayout: number;
+}
+
+/**
+ * Options de la remise à zéro globale. Toutes les propriétés sont optionnelles :
+ * le service applique des valeurs par défaut sûres et cohérentes.
+ */
+export interface PlatformResetOptions {
+  deleteVendors?: boolean;
+  deleteDevices?: boolean;
+  deleteSalesHistory?: boolean;
+  deleteDraws?: boolean;
+  deleteBlockedNumbers?: boolean;
+  deleteCommissions?: boolean;
+  deleteAuditLogs?: boolean;
+  resetVendorBalances?: boolean;
+  resetMinBetAmounts?: boolean;
+}
+
+export interface NormalizedPlatformResetOptions {
+  deleteVendors: boolean;
+  deleteDevices: boolean;
+  deleteSalesHistory: boolean;
+  deleteDraws: boolean;
+  deleteBlockedNumbers: boolean;
+  deleteCommissions: boolean;
+  deleteAuditLogs: boolean;
+  resetVendorBalances: boolean;
+  resetMinBetAmounts: boolean;
+}
+
+const GAME_FIXED_PAYOUT_KEYS: Array<keyof GameFixedPayouts> = [
+  'firstLotPayout',
+  'secondLotPayout',
+  'thirdLotPayout',
+  'mariagePayout',
+  'mariageGratuitPayout',
+  'loto3Payout',
+  'loto4Payout',
+  'loto5Payout',
+];
 
 @Injectable()
 export class SettingsService implements OnModuleInit {
@@ -47,6 +105,141 @@ export class SettingsService implements OnModuleInit {
     }
   }
 
+  private parseJson(raw?: string | null): unknown {
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Ne conserve que des montants numériques finis et positifs. Un objet vide
+   * est considéré comme non configuré afin de préserver les anciens calculs.
+   */
+  private normalizeGameFixedPayouts(raw: unknown): GameFixedPayouts | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+
+    const source = raw as Record<string, unknown>;
+    const payouts: GameFixedPayouts = {};
+    let hasValue = false;
+
+    for (const key of GAME_FIXED_PAYOUT_KEYS) {
+      const value = source[key];
+      if (value === undefined || value === null || value === '') continue;
+
+      const numeric = Number(value);
+      if (Number.isFinite(numeric) && numeric >= 0) {
+        payouts[key] = numeric;
+        hasValue = true;
+      }
+    }
+
+    return hasValue ? payouts : null;
+  }
+
+  private hasGamePayoutFields(dto: GameFixedPayoutsDto): boolean {
+    return GAME_FIXED_PAYOUT_KEYS.some((key) => dto[key] !== undefined);
+  }
+
+  /**
+   * Lecture ciblée et sans effet de bord, destinée au moteur de gains.
+   * N'appelle volontairement pas ensureVirginHandoverOnce() : publier un tirage
+   * ne doit jamais déclencher une opération de maintenance de la base.
+   */
+  async getEffectiveGamePayouts(): Promise<EffectiveGamePayouts> {
+    const settings = await this.prisma.systemSetting.findMany({
+      where: { key: { in: [GAME_FIXED_PAYOUTS_KEY, 'MARIAGE_GRATUIT_PAYOUT'] } },
+    });
+    const map = new Map(settings.map((s) => [s.key, s.value]));
+    const fixedPayouts = this.normalizeGameFixedPayouts(
+      this.parseJson(map.get(GAME_FIXED_PAYOUTS_KEY)),
+    );
+    const legacyGratis = Number(map.get('MARIAGE_GRATUIT_PAYOUT') || '1500');
+
+    return {
+      fixedPayouts,
+      mariageGratuitPayout:
+        fixedPayouts?.mariageGratuitPayout ??
+        (Number.isFinite(legacyGratis) ? legacyGratis : 1500),
+    };
+  }
+
+  /**
+   * Enregistre uniquement les champs fournis par l'admin. Les autres montants
+   * déjà configurés sont conservés (mise à jour partielle sans écrasement).
+   */
+  private async persistGameFixedPayouts(dto: GameFixedPayoutsDto, userId: string) {
+    const existingSetting = await this.prisma.systemSetting.findUnique({
+      where: { key: GAME_FIXED_PAYOUTS_KEY },
+    });
+    const existing =
+      this.normalizeGameFixedPayouts(this.parseJson(existingSetting?.value)) || {};
+    const merged: GameFixedPayouts = { ...existing };
+    let hasChange = false;
+
+    for (const key of GAME_FIXED_PAYOUT_KEYS) {
+      const value = dto[key];
+      if (value === undefined) continue;
+      merged[key] = Number(value);
+      hasChange = true;
+    }
+
+    if (!hasChange) return;
+
+    await this.prisma.systemSetting.upsert({
+      where: { key: GAME_FIXED_PAYOUTS_KEY },
+      update: { value: JSON.stringify(merged) },
+      create: {
+        key: GAME_FIXED_PAYOUTS_KEY,
+        value: JSON.stringify(merged),
+        description: 'Montants fixes des gains par jeu, appliqués à toutes les loteries',
+      },
+    });
+
+    // Maintenir l'ancien réglage pour les écrans/composants qui le lisent encore.
+    if (dto.mariageGratuitPayout !== undefined) {
+      await this.prisma.systemSetting.upsert({
+        where: { key: 'MARIAGE_GRATUIT_PAYOUT' },
+        update: { value: String(dto.mariageGratuitPayout) },
+        create: {
+          key: 'MARIAGE_GRATUIT_PAYOUT',
+          value: String(dto.mariageGratuitPayout),
+          description: 'Montant du gain attribué pour un Mariage Gratuit gagnant (HTG)',
+        },
+      });
+
+      // Garder la mention imprimée sur les tickets cohérente avec le montant.
+      // Une mention personnalisée par l'admin est laissée intacte.
+      const noteSetting = await this.prisma.systemSetting.findUnique({
+        where: { key: 'MARIAGE_GRATUIT_NOTE' },
+      });
+      if (!noteSetting?.value || /^MARYAJ\s+GRATIS/i.test(noteSetting.value)) {
+        const note = `MARYAJ GRATIS ${dto.mariageGratuitPayout} GDES`;
+        await this.prisma.systemSetting.upsert({
+          where: { key: 'MARIAGE_GRATUIT_NOTE' },
+          update: { value: note },
+          create: {
+            key: 'MARIAGE_GRATUIT_NOTE',
+            value: note,
+            description: 'Mention de mariage gratuit imprimée sur les tickets',
+          },
+        });
+      }
+    }
+
+    await this.auditService.log({
+      userId,
+      action: 'GAME_FIXED_PAYOUTS_UPDATED',
+      resource: `SystemSetting:${GAME_FIXED_PAYOUTS_KEY}`,
+      oldPayload: existing,
+      newPayload: merged,
+    });
+
+    this.logger.log(`Montants fixes des gains mis à jour par l’administrateur ${userId}`);
+  }
+
   /**
    * Récupère les paramètres de configuration système et la devise active
    */
@@ -67,6 +260,10 @@ export class SettingsService implements OnModuleInit {
       supportedCurrencies = ['HTG', 'USD'];
     }
 
+    const fixedPayouts = this.normalizeGameFixedPayouts(
+      this.parseJson(map.get(GAME_FIXED_PAYOUTS_KEY)),
+    );
+
     const lottery = {
       companyName: map.get('COMPANY_NAME') || 'ROE BOLET',
       companySlogan: map.get('COMPANY_SLOGAN') || 'Juétwèt',
@@ -79,7 +276,10 @@ export class SettingsService implements OnModuleInit {
       ticketProviderInfo: map.get('TICKET_PROVIDER_INFO') || 'ROE-TECH',
       ticketValidityDays: Number(map.get('TICKET_VALIDITY_DAYS') || '90'),
       mariageGratuitNote: map.get('MARIAGE_GRATUIT_NOTE') || 'MARYAJ GRATIS 1500 GDES',
-      mariageGratuitPayout: Number(map.get('MARIAGE_GRATUIT_PAYOUT') || '1500'),
+      mariageGratuitPayout:
+        fixedPayouts?.mariageGratuitPayout ??
+        Number(map.get('MARIAGE_GRATUIT_PAYOUT') || '1500'),
+      fixedPayouts,
     };
 
     return {
@@ -185,6 +385,10 @@ export class SettingsService implements OnModuleInit {
       }
     }
 
+    if (this.hasGamePayoutFields(dto)) {
+      await this.persistGameFixedPayouts(dto, userId);
+    }
+
     await this.auditService.log({
       userId,
       action: 'LOTTERY_SETTINGS_UPDATED',
@@ -198,24 +402,137 @@ export class SettingsService implements OnModuleInit {
   }
 
   /**
-   * Remise à zéro complète de la base de données pour livraison d'une plateforme vierge en production.
-   * Supprime toutes les transactions, tous les tickets, les tirages de test, les terminaux, les blocages,
-   * les logs d'audit et (par défaut) les comptes vendeurs de test.
-   * Conserve uniquement les administrateurs (SUPER_ADMIN / ADMIN), les 6 loteries officielles et les paramètres système.
+   * Enregistrement dédié des montants fixes de gains (toutes loteries).
    */
-  async resetPlatformData(userId?: string, deleteVendors: boolean = true) {
-    const result = await this.prisma.$transaction(async (tx) => {
-      const deletedTransactions = await tx.transaction.deleteMany({});
-      const deletedTickets = await tx.ticket.deleteMany({});
-      const deletedBlockedNumbers = await tx.blockedNumber.deleteMany({});
-      const deletedCommissions = await tx.commission.deleteMany({});
-      const deletedDevices = await tx.device.deleteMany({});
-      const deletedDraws = await tx.draw.deleteMany({});
-      const deletedAuditLogs = await tx.auditLog.deleteMany({});
+  async updateGameFixedPayouts(dto: GameFixedPayoutsDto, userId: string) {
+    await this.persistGameFixedPayouts(dto, userId);
+    return this.getSettings();
+  }
 
-      let deletedVendorsCount = 0;
-      if (deleteVendors) {
-        // Supprimer les jetons des utilisateurs vendeurs
+  /**
+   * Retire le paramétrage global : le moteur réutilise alors les anciens
+   * multiplicateurs configurés par loterie. Action volontaire et auditée.
+   */
+  async resetGameFixedPayouts(userId: string) {
+    const existing = await this.prisma.systemSetting.findUnique({
+      where: { key: GAME_FIXED_PAYOUTS_KEY },
+    });
+
+    await this.prisma.systemSetting.deleteMany({
+      where: { key: GAME_FIXED_PAYOUTS_KEY },
+    });
+
+    await this.auditService.log({
+      userId,
+      action: 'GAME_FIXED_PAYOUTS_RESET',
+      resource: `SystemSetting:${GAME_FIXED_PAYOUTS_KEY}`,
+      oldPayload: this.parseJson(existing?.value) as any,
+      newPayload: null,
+    });
+
+    this.logger.warn(`Montants fixes des gains réinitialisés par l’administrateur ${userId}`);
+
+    return this.getSettings();
+  }
+
+  /**
+   * Normalise les options de remise à zéro globale.
+   *
+   * Le paramètre booléen historique reste supporté (true = ancien reset total).
+   * Les combinaisons impossibles sont rejetées avec un message explicite afin
+   * d'éviter de laisser la base dans un état incohérent.
+   */
+  private normalizePlatformResetOptions(
+    options: boolean | PlatformResetOptions = {},
+  ): NormalizedPlatformResetOptions {
+    const legacy = typeof options === 'boolean';
+    const raw: PlatformResetOptions = legacy ? { deleteVendors: options } : options || {};
+
+    const deleteVendors = raw.deleteVendors ?? true;
+    const deleteSalesHistory = raw.deleteSalesHistory ?? true;
+    const deleteDraws = raw.deleteDraws ?? true;
+
+    if (deleteVendors && !deleteSalesHistory) {
+      throw new BadRequestException(
+        "La suppression des vendeurs exige aussi la suppression de l'historique des ventes (tickets et transactions).",
+      );
+    }
+
+    if (deleteDraws && !deleteSalesHistory) {
+      throw new BadRequestException(
+        "Les tirages ne peuvent pas être supprimés tant que des tickets existent. Activez d'abord la suppression de l'historique des ventes.",
+      );
+    }
+
+    return {
+      deleteVendors,
+      // Un vendeur ne peut pas être supprimé s'il conserve des commissions,
+      // des tickets ou des transactions. On force donc les dépendances.
+      deleteDevices: deleteVendors ? true : (raw.deleteDevices ?? false),
+      deleteSalesHistory,
+      deleteDraws,
+      deleteBlockedNumbers: raw.deleteBlockedNumbers ?? true,
+      deleteCommissions: deleteVendors ? true : (raw.deleteCommissions ?? false),
+      deleteAuditLogs: raw.deleteAuditLogs ?? true,
+      resetVendorBalances: deleteVendors ? false : (raw.resetVendorBalances ?? true),
+      // Le chemin historique (booléen) conservait la mise minimum à 1 G.
+      resetMinBetAmounts: raw.resetMinBetAmounts ?? legacy,
+    };
+  }
+
+  /**
+   * Remise à zéro paramétrable de la plateforme.
+   *
+   * Par défaut (nouvel appel sans option), les vendeurs sont supprimés pour
+   * conserver strictement l'ancien comportement. L'admin web envoie toujours
+   * des options explicites.
+   *
+   * Modes principaux :
+   * - conserver les vendeurs : `deleteVendors = false` ;
+   * - plateforme totalement vierge : `deleteVendors = true` ;
+   * - effacer uniquement certaines catégories (tirages, audits, blocages...).
+   */
+  async resetPlatformData(
+    userId?: string,
+    options: boolean | PlatformResetOptions = {},
+  ) {
+    const opts = this.normalizePlatformResetOptions(options);
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      let transactionsDeleted = 0;
+      let ticketsDeleted = 0;
+
+      if (opts.deleteSalesHistory) {
+        // Les transactions référencent éventuellement les tickets : les
+        // supprimer d'abord évite toute violation de clé étrangère.
+        transactionsDeleted = (await tx.transaction.deleteMany({})).count;
+        ticketsDeleted = (await tx.ticket.deleteMany({})).count;
+      }
+
+      const drawsDeleted = opts.deleteDraws
+        ? (await tx.draw.deleteMany({})).count
+        : 0;
+
+      const blockedNumbersDeleted = opts.deleteBlockedNumbers
+        ? (await tx.blockedNumber.deleteMany({})).count
+        : 0;
+
+      const commissionsDeleted = opts.deleteCommissions
+        ? (await tx.commission.deleteMany({})).count
+        : 0;
+
+      const devicesDeleted = opts.deleteDevices
+        ? (await tx.device.deleteMany({})).count
+        : 0;
+
+      const auditLogsDeleted = opts.deleteAuditLogs
+        ? (await tx.auditLog.deleteMany({})).count
+        : 0;
+
+      let vendorsDeleted = 0;
+      let vendorBalancesReset = 0;
+
+      if (opts.deleteVendors) {
         const vendorUsers = await tx.user.findMany({
           where: { role: Role.VENDOR },
           select: { id: true },
@@ -226,36 +543,41 @@ export class SettingsService implements OnModuleInit {
           await tx.refreshToken.deleteMany({
             where: { userId: { in: vendorUserIds } },
           });
+
+          // Si l'admin conserve les journaux d'audit, on détache simplement
+          // les entrées des utilisateurs vendeurs avant leur suppression.
+          if (!opts.deleteAuditLogs) {
+            await tx.auditLog.updateMany({
+              where: { userId: { in: vendorUserIds } },
+              data: { userId: null },
+            });
+          }
         }
 
-        const deletedVendors = await tx.vendor.deleteMany({});
-        deletedVendorsCount = deletedVendors.count;
-
-        await tx.user.deleteMany({
-          where: { role: Role.VENDOR },
-        });
-      } else {
-        // Remettre tous les soldes vendeurs à 0 HTG
-        await tx.vendor.updateMany({
+        vendorsDeleted = (await tx.vendor.deleteMany({})).count;
+        await tx.user.deleteMany({ where: { role: Role.VENDOR } });
+      } else if (opts.resetVendorBalances) {
+        const reset = await tx.vendor.updateMany({
           data: { currentBalance: 0 },
         });
+        vendorBalancesReset = reset.count;
       }
 
-      // S'assurer que le montant minimum de mise est bien à 1 HTG sur tous les jeux officiels
-      await tx.game.updateMany({
-        data: { minBetAmount: 1.0 },
-      });
+      if (opts.resetMinBetAmounts) {
+        await tx.game.updateMany({ data: { minBetAmount: 1.0 } });
+      }
 
       return {
-        transactionsDeleted: deletedTransactions.count,
-        ticketsDeleted: deletedTickets.count,
-        drawsDeleted: deletedDraws.count,
-        devicesDeleted: deletedDevices.count,
-        blockedNumbersDeleted: deletedBlockedNumbers.count,
-        commissionsDeleted: deletedCommissions.count,
-        auditLogsDeleted: deletedAuditLogs.count,
-        vendorsDeleted: deletedVendorsCount,
-        deleteVendors,
+        transactionsDeleted,
+        ticketsDeleted,
+        drawsDeleted,
+        devicesDeleted,
+        blockedNumbersDeleted,
+        commissionsDeleted,
+        auditLogsDeleted,
+        vendorsDeleted,
+        vendorBalancesReset,
+        options: opts,
       };
     });
 
@@ -268,13 +590,28 @@ export class SettingsService implements OnModuleInit {
       });
     }
 
-    this.logger.warn(`🧹 Plateforme remise à zéro (vierge) avec succès : ${JSON.stringify(result)}`);
+    this.logger.warn(
+      `🧹 Plateforme remise à zéro avec succès : ${JSON.stringify(result)}`,
+    );
+
+    const cleared: string[] = [];
+    if (opts.deleteSalesHistory) cleared.push('tickets et transactions');
+    if (opts.deleteDraws) cleared.push('tirages');
+    if (opts.deleteBlockedNumbers) cleared.push('numéros bloqués');
+    if (opts.deleteAuditLogs) cleared.push('journaux d’audit');
+    if (opts.deleteDevices) cleared.push('terminaux');
+    if (opts.deleteCommissions) cleared.push('taux de commission');
+    if (opts.resetVendorBalances) cleared.push('soldes vendeurs (remis à 0 G)');
+
+    const message = opts.deleteVendors
+      ? 'La base de données a été vidée : vendeurs, terminaux, historique des ventes et données sélectionnées ont été supprimés. La plateforme est vierge.'
+      : `Les comptes vendeurs ont été conservés. Éléments traités : ${
+          cleared.length > 0 ? cleared.join(', ') : 'aucun'
+        }.`;
 
     return {
       success: true,
-      message: deleteVendors
-        ? 'La base de données a été intégralement vidée (transactions, tickets, tirages, terminaux et vendeurs de test supprimés). La plateforme est 100% vierge.'
-        : 'Toutes les transactions, tickets et tirages ont été effacés et les soldes vendeurs ont été remis à 0 HTG.',
+      message,
       details: result,
     };
   }

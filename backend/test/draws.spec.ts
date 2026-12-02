@@ -4,6 +4,7 @@ import { DrawEvaluatorService } from '../src/modules/draws/draw-evaluator.servic
 import { PrismaService } from '../src/prisma/prisma.service';
 import { AuditService } from '../src/modules/audit/audit.service';
 import { RealtimeGateway } from '../src/modules/realtime/realtime.gateway';
+import { SettingsService } from '../src/modules/settings/settings.service';
 import { ConfigService } from '@nestjs/config';
 import { DrawStatus, TicketStatus, TicketPayoutStatus } from '@prisma/client';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
@@ -108,6 +109,84 @@ describe('Phase 7: Tirages, Résultats & Évaluation des Gains', () => {
       expect(res.gridEvaluations[0].winningDescription).toContain('Lòt 3 Gagnant (512)');
     });
 
+    it('doit appliquer les montants fixes saisis par l’admin, indépendamment de la mise', () => {
+      const fixedRules = {
+        fixedPayouts: {
+          firstLotPayout: 750,
+          secondLotPayout: 300,
+          thirdLotPayout: 150,
+          mariagePayout: 1200,
+          mariageGratuitPayout: 2000,
+          loto3Payout: 900,
+          loto4Payout: 8000,
+          loto5Payout: 30000,
+        },
+      };
+
+      // 1er lot : le gain fixe remplace 10 × 50 = 500 G
+      const borlette = evaluator.evaluateTicket(
+        [{ numbers: ['12'], betAmount: 10 }],
+        winningResults,
+        fixedRules,
+      );
+      expect(borlette.totalWonAmount).toBe(750);
+
+      // Mariage payant : 1200 G fixes, et non 2 × 1000
+      const mariage = evaluator.evaluateTicket(
+        [{ numbers: ['12', '78'], betAmount: 2 }],
+        winningResults,
+        fixedRules,
+      );
+      expect(mariage.totalWonAmount).toBe(1200);
+
+      // Mariage Gratis : montant global fixe
+      const gratis = evaluator.evaluateTicket(
+        [{ numbers: ['12x34'], betAmount: 0, isGratis: true, gameType: 'MARIAGE' } as any],
+        winningResults,
+        fixedRules,
+      );
+      expect(gratis.totalWonAmount).toBe(2000);
+
+      // Loto 3 / 4 : gains fixes, indépendants de la mise
+      const loto3 = evaluator.evaluateTicket(
+        [{ numbers: ['512'], betAmount: 5 }],
+        winningResults,
+        fixedRules,
+      );
+      expect(loto3.totalWonAmount).toBe(900);
+
+      const loto4 = evaluator.evaluateTicket(
+        [{ numbers: ['1234'], betAmount: 2, option: 'OP1' } as any],
+        winningResults,
+        fixedRules,
+      );
+      expect(loto4.totalWonAmount).toBe(8000);
+    });
+
+    it('doit conserver le calcul par multiplicateur pour les jeux sans montant fixe', () => {
+      const partialRules = {
+        fixedPayouts: {
+          firstLotPayout: 750,
+        },
+      };
+
+      // Le 1er lot utilise le montant fixe...
+      const firstLot = evaluator.evaluateTicket(
+        [{ numbers: ['12'], betAmount: 10 }],
+        winningResults,
+        partialRules,
+      );
+      expect(firstLot.totalWonAmount).toBe(750);
+
+      // ...mais le 2e lot conserve l'ancien multiplicateur (5 × 20)
+      const secondLot = evaluator.evaluateTicket(
+        [{ numbers: ['34'], betAmount: 5 }],
+        winningResults,
+        partialRules,
+      );
+      expect(secondLot.totalWonAmount).toBe(100);
+    });
+
     it('doit renvoyer isWinner = false si aucun numéro ne gagne', () => {
       const grids = [
         { numbers: ['99'], betAmount: 10 },
@@ -127,6 +206,7 @@ describe('Phase 7: Tirages, Résultats & Évaluation des Gains', () => {
     let prismaMock: any;
     let auditMock: any;
     let realtimeMock: any;
+    let settingsMock: any;
 
     beforeEach(async () => {
       prismaMock = {
@@ -155,6 +235,13 @@ describe('Phase 7: Tirages, Résultats & Évaluation des Gains', () => {
         },
       };
 
+      settingsMock = {
+        getEffectiveGamePayouts: jest.fn().mockResolvedValue({
+          fixedPayouts: null,
+          mariageGratuitPayout: 1500,
+        }),
+      };
+
       const module: TestingModule = await Test.createTestingModule({
         providers: [
           DrawsService,
@@ -162,6 +249,7 @@ describe('Phase 7: Tirages, Résultats & Évaluation des Gains', () => {
           { provide: PrismaService, useValue: prismaMock },
           { provide: AuditService, useValue: auditMock },
           { provide: RealtimeGateway, useValue: realtimeMock },
+          { provide: SettingsService, useValue: settingsMock },
           {
             provide: ConfigService,
             useValue: {
@@ -266,6 +354,53 @@ describe('Phase 7: Tirages, Résultats & Évaluation des Gains', () => {
 
       expect(result.evaluationSummary.totalWinners).toBe(1);
       expect(result.evaluationSummary.totalWonAmount).toBe(500);
+    });
+
+    it('doit utiliser les montants fixes globaux lors de la publication', async () => {
+      const mockDraw = {
+        id: 'draw-fixed-payout',
+        drawNumber: 102,
+        status: DrawStatus.DRAWN,
+        winningResults: { firstPrize: '512', secondPrize: '34', thirdPrize: '78' },
+        game: {
+          code: 'BOLET_NY',
+          name: 'Bolet New York',
+          gameRules: {},
+        },
+      };
+
+      settingsMock.getEffectiveGamePayouts.mockResolvedValue({
+        fixedPayouts: { firstLotPayout: 750 },
+        mariageGratuitPayout: 1500,
+      });
+
+      prismaMock.draw.findUnique.mockResolvedValue(mockDraw);
+      prismaMock.draw.update.mockResolvedValue({
+        ...mockDraw,
+        status: DrawStatus.PUBLISHED,
+        publishedAt: new Date(),
+        validationHash: 'signed_sha256_hash_fixed',
+      });
+      prismaMock.ticket.findMany.mockResolvedValue([
+        {
+          id: 'ticket-fixed-winner',
+          ticketNumber: 'ROE-2026-FIXED1',
+          playedGrids: [{ numbers: ['12'], betAmount: 10 }],
+        },
+      ]);
+      prismaMock.ticket.update.mockResolvedValue({});
+
+      const result = await drawsService.publishDraw('draw-fixed-payout', 'admin-id-1');
+
+      expect(prismaMock.ticket.update).toHaveBeenCalledWith({
+        where: { id: 'ticket-fixed-winner' },
+        data: {
+          isWinner: true,
+          wonAmount: 750,
+          payoutStatus: TicketPayoutStatus.UNPAID,
+        },
+      });
+      expect(result.evaluationSummary.totalWonAmount).toBe(750);
     });
 
     it('doit empêcher la saisie normale des résultats sur un tirage déjà publié', async () => {

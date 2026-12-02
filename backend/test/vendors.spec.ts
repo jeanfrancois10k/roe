@@ -17,6 +17,7 @@ describe('VendorsService (Gestion Vendeurs & Contrôle à Distance)', () => {
       user: {
         findUnique: jest.fn(),
         create: jest.fn(),
+        deleteMany: jest.fn(),
       },
       vendor: {
         findUnique: jest.fn(),
@@ -24,12 +25,17 @@ describe('VendorsService (Gestion Vendeurs & Contrôle à Distance)', () => {
         count: jest.fn(),
         create: jest.fn(),
         update: jest.fn(),
+        deleteMany: jest.fn(),
       },
       device: {
         findUnique: jest.fn(),
         upsert: jest.fn(),
         update: jest.fn(),
         updateMany: jest.fn(),
+        deleteMany: jest.fn(),
+      },
+      commission: {
+        deleteMany: jest.fn(),
       },
       refreshToken: {
         updateMany: jest.fn(),
@@ -37,19 +43,25 @@ describe('VendorsService (Gestion Vendeurs & Contrôle à Distance)', () => {
       transaction: {
         create: jest.fn(),
         count: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn(),
+        deleteMany: jest.fn(),
+        updateMany: jest.fn(),
       },
       ticket: {
         aggregate: jest.fn(),
         count: jest.fn(),
         findMany: jest.fn(),
+        deleteMany: jest.fn(),
       },
+      $queryRaw: jest.fn(),
       $transaction: jest.fn((callback) => callback(prismaMock)),
     };
 
     realtimeGatewayMock = {
       notifyVendorSuspension: jest.fn(),
       notifyVendorReactivation: jest.fn(),
+      notifyVendorBalanceUpdated: jest.fn(),
       broadcastToAdmins: jest.fn(),
     };
 
@@ -165,11 +177,9 @@ describe('VendorsService (Gestion Vendeurs & Contrôle à Distance)', () => {
 
   describe('adjustBalance() - Ledger Transactionnel', () => {
     it('doit refuser un débit qui dépasse le découvert autorisé', async () => {
-      prismaMock.vendor.findUnique.mockResolvedValue({
-        id: 'v-100',
-        currentBalance: 50,
-        creditLimit: 100, // Découvert max de 100
-      });
+      prismaMock.$queryRaw.mockResolvedValue([
+        { id: 'v-100', currentBalance: 50, creditLimit: 100, vendorCode: 'VND-100' },
+      ]);
 
       await expect(
         vendorsService.adjustBalance(
@@ -181,11 +191,9 @@ describe('VendorsService (Gestion Vendeurs & Contrôle à Distance)', () => {
     });
 
     it('doit enregistrer une régularisation valide dans le grand livre', async () => {
-      prismaMock.vendor.findUnique.mockResolvedValue({
-        id: 'v-100',
-        currentBalance: 100,
-        creditLimit: 0,
-      });
+      prismaMock.$queryRaw.mockResolvedValue([
+        { id: 'v-100', currentBalance: 100, creditLimit: 0, vendorCode: 'VND-100' },
+      ]);
 
       prismaMock.vendor.update.mockResolvedValue({
         id: 'v-100',
@@ -214,6 +222,94 @@ describe('VendorsService (Gestion Vendeurs & Contrôle à Distance)', () => {
             balanceAfter: 300,
           }),
         }),
+      );
+    });
+  });
+
+  describe('resetVendorData() - Remise à zéro ciblée', () => {
+    const vendor = {
+      id: 'v-reset',
+      userId: 'u-reset',
+      vendorCode: 'VEND-777',
+      fullName: 'Vendeur Reset',
+      currentBalance: 1250,
+      user: { id: 'u-reset' },
+    };
+
+    it('doit refuser la remise à zéro si des gains gagnants restent impayés', async () => {
+      prismaMock.vendor.findUnique.mockResolvedValue(vendor);
+      prismaMock.ticket.aggregate.mockResolvedValue({
+        _sum: { wonAmount: 500 },
+        _count: { _all: 2 },
+      });
+
+      await expect(
+        vendorsService.resetVendorData('v-reset', {}, 'admin-id'),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('doit effacer les données ciblées, conserver le compte et forcer les gains impayés', async () => {
+      prismaMock.vendor.findUnique.mockResolvedValue(vendor);
+      prismaMock.ticket.aggregate.mockResolvedValue({
+        _sum: { wonAmount: 500 },
+        _count: { _all: 2 },
+      });
+      prismaMock.ticket.findMany.mockResolvedValue([{ id: 't-1' }, { id: 't-2' }]);
+      prismaMock.transaction.deleteMany.mockResolvedValue({ count: 4 });
+      prismaMock.transaction.updateMany.mockResolvedValue({ count: 1 });
+      prismaMock.ticket.deleteMany.mockResolvedValue({ count: 2 });
+      prismaMock.device.deleteMany.mockResolvedValue({ count: 1 });
+      prismaMock.commission.deleteMany.mockResolvedValue({ count: 3 });
+      prismaMock.vendor.update.mockResolvedValue({
+        ...vendor,
+        currentBalance: 0,
+      });
+      prismaMock.refreshToken.updateMany.mockResolvedValue({ count: 1 });
+
+      const res = await vendorsService.resetVendorData(
+        'v-reset',
+        {
+          deleteTickets: true,
+          deleteDevices: true,
+          resetCommissions: true,
+          resetBalance: true,
+          force: true,
+        },
+        'admin-id',
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.details.ticketsDeleted).toBe(2);
+      expect(res.details.transactionsDeleted).toBe(4);
+      expect(res.details.detachedTransactions).toBe(1);
+      expect(res.details.devicesDeleted).toBe(1);
+      expect(res.details.commissionsDeleted).toBe(3);
+      expect(res.details.balanceAfter).toBe(0);
+      expect(res.details.forced).toBe(true);
+
+      // Le compte vendeur et l'utilisateur ne sont jamais supprimés.
+      expect(prismaMock.vendor.deleteMany).not.toHaveBeenCalled();
+      expect(prismaMock.user.deleteMany).not.toHaveBeenCalled();
+
+      expect(prismaMock.transaction.deleteMany).toHaveBeenCalledWith({
+        where: { vendorId: 'v-reset' },
+      });
+      expect(prismaMock.transaction.updateMany).toHaveBeenCalledWith({
+        where: {
+          ticketId: { in: ['t-1', 't-2'] },
+          vendorId: { not: 'v-reset' },
+        },
+        data: { ticketId: null },
+      });
+      expect(prismaMock.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { userId: 'u-reset', revokedAt: null },
+        data: expect.any(Object),
+      });
+      expect(realtimeGatewayMock.notifyVendorBalanceUpdated).toHaveBeenCalled();
+      expect(auditMock.log).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'VENDOR_DATA_RESET' }),
       );
     });
   });
