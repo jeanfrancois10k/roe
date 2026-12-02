@@ -19,10 +19,14 @@ describe('TransactionsService (Grand Livre Immutable & Réconciliation)', () => 
       transaction: {
         create: jest.fn(),
         count: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn(),
         findUnique: jest.fn(),
         groupBy: jest.fn(),
         aggregate: jest.fn(),
+      },
+      ticket: {
+        aggregate: jest.fn().mockResolvedValue({ _sum: { wonAmount: 0 } }),
       },
       $queryRaw: jest.fn(),
       $transaction: jest.fn((callback) => callback(prismaMock)),

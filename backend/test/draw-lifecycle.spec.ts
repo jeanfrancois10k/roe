@@ -57,7 +57,10 @@ describe('Étape 7 : Suite Complète de Validation du Cycle de Vie des Tirages &
     };
 
     auditMock = { log: jest.fn().mockResolvedValue(true) };
-    realtimeMock = { server: { emit: jest.fn() } };
+    realtimeMock = {
+      server: { emit: jest.fn() },
+      notifyVendorBalanceUpdated: jest.fn(),
+    };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [

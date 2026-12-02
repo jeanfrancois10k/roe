@@ -29,14 +29,15 @@ describe('Phase 11: E2E Full Lottery Lifecycle Simulation (De la vente au paieme
   let auditService: AuditService;
 
   // Données de simulation en mémoire pour le cycle de vie E2E complet
-  let currentVendorBalance = 1000.0;
+  let currentVendorBalance = 6000.0;
   const ledgerTransactions: any[] = [
     {
       id: 'tx-init-deposit',
+      vendorId: 'vendor-pilot-uuid',
       type: TransactionType.DEPOSIT,
-      amount: 1000.0,
+      amount: 6000.0,
       balanceBefore: 0.0,
-      balanceAfter: 1000.0,
+      balanceAfter: 6000.0,
       reference: 'DEP-INITIAL-SEED',
     },
   ];
@@ -180,7 +181,7 @@ describe('Phase 11: E2E Full Lottery Lifecycle Simulation (De la vente au paieme
             vendor: mockVendor,
           });
         }),
-        aggregate: jest.fn().mockResolvedValue({ _sum: { totalAmount: 0 } }),
+        aggregate: jest.fn().mockResolvedValue({ _sum: { totalAmount: 0, wonAmount: 0 } }),
         count: jest.fn().mockResolvedValue(0),
       },
       transaction: {
@@ -194,11 +195,27 @@ describe('Phase 11: E2E Full Lottery Lifecycle Simulation (De la vente au paieme
           return Promise.resolve(newTx);
         }),
         findMany: jest.fn().mockImplementation(() => Promise.resolve(ledgerTransactions)),
-        aggregate: jest.fn().mockImplementation(() => {
-          const sum = ledgerTransactions.reduce((acc, t) => acc + Number(t.amount), 0);
+        count: jest.fn().mockImplementation(() => Promise.resolve(ledgerTransactions.length)),
+        aggregate: jest.fn().mockImplementation(({ where }: any = {}) => {
+          let scoped = [...ledgerTransactions];
+          if (where?.vendorId) {
+            scoped = scoped.filter((t) => t.vendorId === where.vendorId);
+          }
+          if (where?.type?.in) {
+            scoped = scoped.filter((t) => where.type.in.includes(t.type));
+          }
+          if (where?.amount?.gt !== undefined) {
+            scoped = scoped.filter((t) => Number(t.amount) > where.amount.gt);
+          }
+          if (where?.NOT?.reference?.startsWith) {
+            scoped = scoped.filter(
+              (t) => !String(t.reference || '').startsWith(where.NOT.reference.startsWith),
+            );
+          }
+          const sum = scoped.reduce((acc, t) => acc + Number(t.amount), 0);
           return Promise.resolve({
             _sum: { amount: sum },
-            _count: { id: ledgerTransactions.length },
+            _count: { id: scoped.length },
           });
         }),
         groupBy: jest.fn().mockImplementation(() => {
@@ -261,6 +278,7 @@ describe('Phase 11: E2E Full Lottery Lifecycle Simulation (De la vente au paieme
       server: {
         emit: jest.fn(),
       },
+      notifyVendorBalanceUpdated: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -330,16 +348,17 @@ describe('Phase 11: E2E Full Lottery Lifecycle Simulation (De la vente au paieme
     expect(result.ticket.totalAmount).toBe(22.0);
     expect(result.ticket.secureChecksum).toBeDefined();
 
-    // Nouveau solde vendeur : 1000.00 - 22.00 + 1.10 = 979.10 $
-    expect(currentVendorBalance).toBe(979.1);
-    expect(result.ticket.newBalance).toBe(979.1);
+    // Solde caisse vendeur : 6000.00 + 22.00 (vente encaissée) = 6022.00 $
+    // La commission est tracée au grand livre mais ne modifie pas le solde caisse.
+    expect(currentVendorBalance).toBe(6022.0);
+    expect(result.ticket.newBalance).toBe(6022.0);
 
     // Vérifier les 2 écritures ledger générées (SALE et COMMISSION)
     const saleTx = ledgerTransactions.find((t) => t.type === TransactionType.SALE);
     const commTx = ledgerTransactions.find((t) => t.type === TransactionType.COMMISSION);
 
     expect(saleTx).toBeDefined();
-    expect(saleTx.amount).toBe(-22.0);
+    expect(saleTx.amount).toBe(22.0);
     expect(commTx).toBeDefined();
     expect(commTx.amount).toBe(1.1);
 
@@ -435,18 +454,18 @@ describe('Phase 11: E2E Full Lottery Lifecycle Simulation (De la vente au paieme
     };
 
     // Le vendeur verse 5000$ cash au client.
-    // La maison rembourse son compte : 979.10 + 5000.00 = 5979.10 $
+    // Le solde caisse est débité : 6022.00 - 5000.00 = 1022.00 $
     const payRes = await ticketsService.payTicketPrize(payDto, 'vendor-pilot-uuid', 'operator-admin-id');
 
     expect(payRes.success).toBe(true);
     expect(payRes.ticket.payoutStatus).toBe(TicketPayoutStatus.PAID);
-    expect(currentVendorBalance).toBe(5979.1);
-    expect(payRes.vendor.newBalance).toBe(5979.1);
+    expect(currentVendorBalance).toBe(1022.0);
+    expect(payRes.vendor.newBalance).toBe(1022.0);
 
     // Écriture Ledger PRIZE_PAYOUT vérifiée
     const prizeTx = ledgerTransactions.find((t) => t.type === TransactionType.PRIZE_PAYOUT);
     expect(prizeTx).toBeDefined();
-    expect(prizeTx.amount).toBe(5000.0);
+    expect(prizeTx.amount).toBe(-5000.0);
 
     // TENTATIVE DE FRAUDE : Second paiement du même ticket
     await expect(
@@ -461,9 +480,9 @@ describe('Phase 11: E2E Full Lottery Lifecycle Simulation (De la vente au paieme
     // Calcul de la réconciliation
     const auditReport = await transactionsService.reconcileVendorLedger('vendor-pilot-uuid');
 
-    // 1000 (Dépôt initial) - 22 (Vente) + 1.10 (Commission) + 5000 (Gain remboursé) = 5979.10 $
-    expect(auditReport.currentBalance).toBe(5979.1);
-    expect(auditReport.ledgerSum).toBe(5979.1);
+    // 6000 (Caisse initiale) + 22 (Vente encaissée) - 5000 (Gain payé) = 1022.00 $
+    expect(auditReport.currentBalance).toBe(1022.0);
+    expect(auditReport.ledgerSum).toBe(1022.0);
     expect(auditReport.discrepancy).toBe(0.0);
     expect(auditReport.isBalanced).toBe(true);
     expect(auditReport.status).toBe('RECONCILED');

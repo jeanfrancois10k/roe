@@ -43,6 +43,7 @@ describe('VendorsService (Gestion Vendeurs & Contrôle à Distance)', () => {
       transaction: {
         create: jest.fn(),
         count: jest.fn(),
+        findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn(),
         deleteMany: jest.fn(),
         updateMany: jest.fn(),
@@ -53,6 +54,7 @@ describe('VendorsService (Gestion Vendeurs & Contrôle à Distance)', () => {
         findMany: jest.fn(),
         deleteMany: jest.fn(),
       },
+      $queryRaw: jest.fn(),
       $transaction: jest.fn((callback) => callback(prismaMock)),
     };
 
@@ -175,11 +177,9 @@ describe('VendorsService (Gestion Vendeurs & Contrôle à Distance)', () => {
 
   describe('adjustBalance() - Ledger Transactionnel', () => {
     it('doit refuser un débit qui dépasse le découvert autorisé', async () => {
-      prismaMock.vendor.findUnique.mockResolvedValue({
-        id: 'v-100',
-        currentBalance: 50,
-        creditLimit: 100, // Découvert max de 100
-      });
+      prismaMock.$queryRaw.mockResolvedValue([
+        { id: 'v-100', currentBalance: 50, creditLimit: 100, vendorCode: 'VND-100' },
+      ]);
 
       await expect(
         vendorsService.adjustBalance(
@@ -191,11 +191,9 @@ describe('VendorsService (Gestion Vendeurs & Contrôle à Distance)', () => {
     });
 
     it('doit enregistrer une régularisation valide dans le grand livre', async () => {
-      prismaMock.vendor.findUnique.mockResolvedValue({
-        id: 'v-100',
-        currentBalance: 100,
-        creditLimit: 0,
-      });
+      prismaMock.$queryRaw.mockResolvedValue([
+        { id: 'v-100', currentBalance: 100, creditLimit: 0, vendorCode: 'VND-100' },
+      ]);
 
       prismaMock.vendor.update.mockResolvedValue({
         id: 'v-100',

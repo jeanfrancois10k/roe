@@ -398,13 +398,16 @@ export class TransactionsService {
       count: b._count.id,
     }));
 
-    // Somme des écritures affectant le solde disponible du compte vendeur (Dépôts, Retraits, Ajustements, Paiements de gains)
+    // Somme des écritures affectant réellement le solde caisse du vendeur
+    // (Ventes encaissées, Dépôts, Retraits, Ajustements, Paiements de gains).
+    // La COMMISSION est volontairement exclue : elle est tracée mais ne modifie pas le solde.
     const [balanceAgg, totalCountAgg, unpaidWinnersAgg, centralCreditsAgg] = await Promise.all([
       this.prisma.transaction.aggregate({
         where: {
           vendorId,
           type: {
             in: [
+              TransactionType.SALE,
               TransactionType.DEPOSIT,
               TransactionType.WITHDRAWAL,
               TransactionType.ADJUSTMENT,
