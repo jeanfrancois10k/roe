@@ -15,9 +15,58 @@ export interface TicketEvaluationResult {
   gridEvaluations: GridEvaluation[];
 }
 
+/**
+ * Montants fixes globaux définis par l'admin. Chaque champ est optionnel afin
+ * de permettre une activation progressive sans casser les anciens calculs.
+ */
+export interface FixedGamePayouts {
+  firstLotPayout?: number;
+  secondLotPayout?: number;
+  thirdLotPayout?: number;
+  mariagePayout?: number;
+  mariageGratuitPayout?: number;
+  loto3Payout?: number;
+  loto4Payout?: number;
+  loto5Payout?: number;
+}
+
 @Injectable()
 export class DrawEvaluatorService {
   private readonly logger = new Logger(DrawEvaluatorService.name);
+
+  private hasFixedPayout(value: unknown): boolean {
+    return (
+      value !== undefined &&
+      value !== null &&
+      value !== '' &&
+      Number.isFinite(Number(value))
+    );
+  }
+
+  private finiteNumber(value: unknown, fallback: number): number {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? numeric : fallback;
+  }
+
+  /**
+   * Retourne le gain d'une grille : montant fixe si l'admin l'a défini,
+   * sinon ancien calcul mise × multiplicateur.
+   */
+  private resolveWin(
+    fixedPayout: unknown,
+    legacyMultiplier: number,
+    betAmount: number,
+  ): { amount: number; label: string } {
+    if (this.hasFixedPayout(fixedPayout)) {
+      const amount = Math.max(0, Number(fixedPayout));
+      return { amount, label: `${amount} G` };
+    }
+
+    return {
+      amount: betAmount * legacyMultiplier,
+      label: `${legacyMultiplier}x`,
+    };
+  }
 
   /**
    * Évalue les grilles d'un ticket contre les numéros officiels d'un tirage
@@ -28,6 +77,11 @@ export class DrawEvaluatorService {
     gameRulesJson?: any,
   ): TicketEvaluationResult {
     const rules = gameRulesJson || {};
+    const fixedPayouts: FixedGamePayouts | null =
+      rules.fixedPayouts && typeof rules.fixedPayouts === 'object'
+        ? rules.fixedPayouts
+        : null;
+
     const multipliers = {
       firstPrize: rules.multipliers?.firstPrize ?? rules.borlette?.firstPrizeMultiplier ?? 50,
       secondPrize: rules.multipliers?.secondPrize ?? rules.borlette?.secondPrizeMultiplier ?? 20,
@@ -38,7 +92,6 @@ export class DrawEvaluatorService {
       lot4: rules.multipliers?.lot4 ?? rules.lot4?.multiplier ?? 5000,
       lot5: rules.multipliers?.lot5 ?? rules.lot5?.multiplier ?? 25000,
     };
-
 
     // Normalisation des tirages officiels
     const rawFirst = String(winningResults.firstPrize).trim();
@@ -89,38 +142,65 @@ export class DrawEvaluatorService {
 
       if (isBorlette && !maryajPair) {
         const playedNumbers = cleanNumbers.filter((n) => n.length <= 2).map((n) => n.padStart(2, '0'));
-        let totalMultForGrid = 0;
+        let totalWinForGrid = 0;
         const allMatchesDesc: string[] = [];
 
         for (const playedNum of playedNumbers) {
-          const matches: Array<{ lotName: string; lotNum: string; mult: number }> = [];
+          const matches: Array<{
+            lotName: string;
+            lotNum: string;
+            legacyMult: number;
+            fixedPayout?: number;
+          }> = [];
 
           if (playedNum === firstLot2) {
-            matches.push({ lotName: '1er Lot', lotNum: firstLot2, mult: multipliers.firstPrize ?? 50 });
+            matches.push({
+              lotName: '1er Lot',
+              lotNum: firstLot2,
+              legacyMult: multipliers.firstPrize ?? 50,
+              fixedPayout: fixedPayouts?.firstLotPayout,
+            });
           }
           if (playedNum === secondLot2) {
-            matches.push({ lotName: '2e Lot', lotNum: secondLot2, mult: multipliers.secondPrize ?? 20 });
+            matches.push({
+              lotName: '2e Lot',
+              lotNum: secondLot2,
+              legacyMult: multipliers.secondPrize ?? 20,
+              fixedPayout: fixedPayouts?.secondLotPayout,
+            });
           }
           if (playedNum === thirdLot2) {
-            matches.push({ lotName: '3e Lot', lotNum: thirdLot2, mult: multipliers.thirdPrize ?? 10 });
+            matches.push({
+              lotName: '3e Lot',
+              lotNum: thirdLot2,
+              legacyMult: multipliers.thirdPrize ?? 10,
+              fixedPayout: fixedPayouts?.thirdLotPayout,
+            });
           }
 
           if (matches.length > 0) {
-            const totalNumMult = matches.reduce((sum, m) => sum + m.mult, 0);
-            totalMultForGrid += totalNumMult;
+            const matchWins = matches.map((match) =>
+              this.resolveWin(match.fixedPayout, match.legacyMult, betAmount),
+            );
+            const totalNumWin = matchWins.reduce((sum, win) => sum + win.amount, 0);
+            totalWinForGrid += totalNumWin;
 
             if (matches.length === 1) {
-              allMatchesDesc.push(`${matches[0].lotName} Gagnant (${matches[0].lotNum}) - ${matches[0].mult}x`);
+              allMatchesDesc.push(
+                `${matches[0].lotName} Gagnant (${matches[0].lotNum}) - ${matchWins[0].label}`,
+              );
             } else {
               // Dekabè : numéro répété dans plusieurs lots
-              const partsDesc = matches.map((m) => `${m.lotName} (${m.lotNum}) ${m.mult}x`).join(' + ');
-              allMatchesDesc.push(`${partsDesc} [Dekabè] - ${totalNumMult}x`);
+              const partsDesc = matches
+                .map((match, index) => `${match.lotName} (${match.lotNum}) ${matchWins[index].label}`)
+                .join(' + ');
+              allMatchesDesc.push(`${partsDesc} [Dekabè]`);
             }
           }
         }
 
-        if (totalMultForGrid > 0) {
-          gridWon = betAmount * totalMultForGrid;
+        if (totalWinForGrid > 0) {
+          gridWon = totalWinForGrid;
           description = allMatchesDesc.join(' | ');
         }
       }
@@ -128,9 +208,9 @@ export class DrawEvaluatorService {
       else if (cleanNumbers.length === 1 && cleanNumbers[0].length === 3 && !maryajPair) {
         const playedNum3 = cleanNumbers[0];
         if (firstLot3 && playedNum3 === firstLot3) {
-          const mult = multipliers.lot3 ?? 500;
-          gridWon = betAmount * mult;
-          description = `Lòt 3 Gagnant (${firstLot3}) - ${mult}x`;
+          const win = this.resolveWin(fixedPayouts?.loto3Payout, multipliers.lot3 ?? 500, betAmount);
+          gridWon = win.amount;
+          description = `Lòt 3 Gagnant (${firstLot3}) - ${win.label}`;
         }
       }
       // 3. Mariage (avec Options 1, 2, 3, Tout & Maryaj Gratis)
@@ -169,19 +249,25 @@ export class DrawEvaluatorService {
 
           if (isMaryajWin) {
             if (isGratis) {
-              const baseGratis = multipliers.mariageGratis ?? 1500;
-              const gratisWon = baseGratis * winMultiplierCount;
+              const gratisBase = this.hasFixedPayout(fixedPayouts?.mariageGratuitPayout)
+                ? Math.max(0, Number(fixedPayouts?.mariageGratuitPayout))
+                : this.finiteNumber(rules.mariageGratisPayout ?? multipliers.mariageGratis, 1500);
+              const gratisWon = gratisBase * winMultiplierCount;
               gridWon = gratisWon;
               description = winMultiplierCount > 1
                 ? `Mariage Gratis Gagnant (${numA} × ${numB}) [${optionLabel} Dekabè] - ${gratisWon} G`
                 : `Mariage Gratis Gagnant (${numA} × ${numB}) - ${gratisWon} G`;
             } else {
-              const baseMult = multipliers.mariage ?? 1000;
-              const mult = baseMult * winMultiplierCount;
-              gridWon = betAmount * mult;
+              const baseWin = this.resolveWin(
+                fixedPayouts?.mariagePayout,
+                multipliers.mariage ?? 1000,
+                betAmount,
+              );
+              const totalMariageWin = baseWin.amount * winMultiplierCount;
+              gridWon = totalMariageWin;
               description = winMultiplierCount > 1
-                ? `Mariage Gagnant (${numA} × ${numB}) [${optionLabel} Dekabè] - ${mult}x`
-                : `Mariage Gagnant (${numA} × ${numB}) [${optionLabel}] - ${mult}x`;
+                ? `Mariage Gagnant (${numA} × ${numB}) [${optionLabel} Dekabè] - ${baseWin.label} × ${winMultiplierCount}`
+                : `Mariage Gagnant (${numA} × ${numB}) [${optionLabel}] - ${baseWin.label}`;
             }
           }
         }
@@ -226,9 +312,9 @@ export class DrawEvaluatorService {
         }
 
         if (isLoto4Win) {
-          const mult = multipliers.lot4 ?? 5000;
-          gridWon = betAmount * mult;
-          description = `Lòt 4 Gagnant (${playedNum4}) [${matchedOp}] - ${mult}x`;
+          const win = this.resolveWin(fixedPayouts?.loto4Payout, multipliers.lot4 ?? 5000, betAmount);
+          gridWon = win.amount;
+          description = `Lòt 4 Gagnant (${playedNum4}) [${matchedOp}] - ${win.label}`;
         }
       }
       // 5. Lòt 5 (1 numéro de 5 chiffres avec Options 1, 2, 3, Tout)
@@ -268,9 +354,9 @@ export class DrawEvaluatorService {
         }
 
         if (isLoto5Win) {
-          const mult = multipliers.lot5 ?? 25000;
-          gridWon = betAmount * mult;
-          description = `Lòt 5 Gagnant (${playedNum5}) [${matchedOp}] - ${mult}x`;
+          const win = this.resolveWin(fixedPayouts?.loto5Payout, multipliers.lot5 ?? 25000, betAmount);
+          gridWon = win.amount;
+          description = `Lòt 5 Gagnant (${playedNum5}) [${matchedOp}] - ${win.label}`;
         }
       }
 

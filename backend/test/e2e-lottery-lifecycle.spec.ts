@@ -7,6 +7,7 @@ import { CommissionsService } from '../src/modules/commissions/commissions.servi
 import { AuditService } from '../src/modules/audit/audit.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { RealtimeGateway } from '../src/modules/realtime/realtime.gateway';
+import { SettingsService } from '../src/modules/settings/settings.service';
 import { ConfigService } from '@nestjs/config';
 import {
   VendorStatus,
@@ -272,6 +273,15 @@ describe('Phase 11: E2E Full Lottery Lifecycle Simulation (De la vente au paieme
         AuditService,
         { provide: PrismaService, useValue: prismaMock },
         { provide: RealtimeGateway, useValue: realtimeMock },
+        {
+          provide: SettingsService,
+          useValue: {
+            getEffectiveGamePayouts: jest.fn().mockResolvedValue({
+              fixedPayouts: null,
+              mariageGratuitPayout: 1500,
+            }),
+          },
+        },
         {
           provide: ConfigService,
           useValue: {

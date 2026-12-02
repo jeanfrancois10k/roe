@@ -1,7 +1,8 @@
 import { IsOptional, IsString, IsNumber, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+import { GameFixedPayoutsDto } from './update-game-payouts.dto';
 
-export class UpdateLotterySettingsDto {
+export class UpdateLotterySettingsDto extends GameFixedPayoutsDto {
   @ApiPropertyOptional({ example: 'ROE BOLET', description: 'Nom commercial de la loterie / borlette' })
   @IsOptional()
   @IsString()
@@ -57,10 +58,4 @@ export class UpdateLotterySettingsDto {
   @IsOptional()
   @IsString()
   mariageGratuitNote?: string;
-
-  @ApiPropertyOptional({ example: 1500, description: 'Montant du gain attribué pour un Mariage Gratuit gagnant (HTG)' })
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  mariageGratuitPayout?: number;
 }

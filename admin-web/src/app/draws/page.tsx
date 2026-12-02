@@ -40,6 +40,7 @@ export default function DrawsPage() {
   const [draws, setDraws] = useState<any[]>([]);
   const [selectedGameFilter, setSelectedGameFilter] = useState('');
   const [currency, setCurrency] = useState('HTG');
+  const [globalFixedPayouts, setGlobalFixedPayouts] = useState<any>(null);
 
   // Gestion des Numéros Bloqués & Plafonds
   const [activeTab, setActiveTab] = useState<'DRAWS' | 'LIMITS'>('DRAWS');
@@ -170,6 +171,7 @@ export default function DrawsPage() {
       if (settingsRes?.defaultCurrency) {
         setCurrency(settingsRes.defaultCurrency);
       }
+      setGlobalFixedPayouts(settingsRes?.lottery?.fixedPayouts || null);
     } catch (err: any) {
       console.error('Erreur chargement Jeux & Tirages:', err);
     } finally {
@@ -863,17 +865,42 @@ export default function DrawsPage() {
                         </div>
                       </div>
 
-                      {/* Multiplicateurs de gains configurés */}
+                      {/* Gains configurés : montants fixes globaux ou anciens multiplicateurs */}
                       {(() => {
                         const m = game.gameRules?.multipliers || game.gameRules?.borlette || {};
                         const p1 = m.firstPrize || m.firstPrizeMultiplier || 50;
                         const p2 = m.secondPrize || m.secondPrizeMultiplier || 20;
                         const p3 = m.thirdPrize || m.thirdPrizeMultiplier || 10;
                         const mar = game.gameRules?.mariage?.multiplier || 1000;
+
+                        if (!globalFixedPayouts) {
+                          return (
+                            <div className="pt-2 border-t border-roe-border/30 flex items-center justify-between text-[11px]">
+                              <span className="text-roe-textMuted font-mono">1er: <strong className="text-roe-gold">x{p1}</strong> · 2e: <strong className="text-white">x{p2}</strong> · 3e: <strong className="text-white">x{p3}</strong></span>
+                              <span className="text-roe-gold font-mono font-bold">Maryaj: x{mar}</span>
+                            </div>
+                          );
+                        }
+
+                        const renderGain = (value: number | undefined, fallbackLabel: string, highlight: boolean) =>
+                          value !== undefined ? (
+                            <strong className={highlight ? 'text-emerald-400' : 'text-white'}>
+                              {formatCurrency(value, currency)}
+                            </strong>
+                          ) : (
+                            <strong className="text-roe-gold">{fallbackLabel}</strong>
+                          );
+
                         return (
-                          <div className="pt-2 border-t border-roe-border/30 flex items-center justify-between text-[11px]">
-                            <span className="text-roe-textMuted font-mono">1er: <strong className="text-roe-gold">x{p1}</strong> · 2e: <strong className="text-white">x{p2}</strong> · 3e: <strong className="text-white">x{p3}</strong></span>
-                            <span className="text-roe-gold font-mono font-bold">Maryaj: x{mar}</span>
+                          <div className="pt-2 border-t border-roe-border/30 flex items-center justify-between gap-2 text-[11px]">
+                            <span className="text-roe-textMuted font-mono truncate">
+                              1er: {renderGain(globalFixedPayouts.firstLotPayout, `x${p1}`, true)}
+                              {' · '}2e: {renderGain(globalFixedPayouts.secondLotPayout, `x${p2}`, false)}
+                              {' · '}3e: {renderGain(globalFixedPayouts.thirdLotPayout, `x${p3}`, false)}
+                            </span>
+                            <span className="text-emerald-400 font-mono font-bold whitespace-nowrap">
+                              Maryaj: {renderGain(globalFixedPayouts.mariagePayout, `x${mar}`, true)}
+                            </span>
                           </div>
                         );
                       })()}
@@ -1374,6 +1401,35 @@ export default function DrawsPage() {
                     <span>Bloquer un Numéro</span>
                   </button>
                 </div>
+              </div>
+
+              {/* Montants fixes de gains configurés globalement */}
+              <div className="p-4 rounded-2xl bg-roe-card border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-bold text-white flex items-center gap-2">
+                    <span className="text-emerald-400">💰</span>
+                    <span>Montants Fixes des Gains</span>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full border ${
+                      globalFixedPayouts
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                    }`}>
+                      {globalFixedPayouts ? 'Configurés' : 'Anciens multiplicateurs'}
+                    </span>
+                  </h4>
+                  <p className="text-xs text-roe-textMuted mt-1">
+                    {globalFixedPayouts
+                      ? 'Les gains sont payés selon les montants fixes définis par l’admin, pour toutes les loteries.'
+                      : 'Aucun montant fixe actif : le système continue avec les multiplicateurs de chaque loterie.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => router.push('/settings')}
+                  className="px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 text-xs font-bold whitespace-nowrap transition"
+                >
+                  Configurer les montants
+                </button>
               </div>
 
               {/* Grille de synthèse des Plafonds Globaux par Catégorie de Jeu (Cliquables pour modifier) */}
@@ -2087,8 +2143,16 @@ export default function DrawsPage() {
                   <span className="text-xs font-bold text-roe-gold uppercase tracking-wider">
                     Multiplicateurs de Gains (Bòlèt)
                   </span>
-                  <span className="text-[10px] text-roe-textMuted font-mono">Modifiable par l'Admin</span>
+                  <span className="text-[10px] text-roe-textMuted font-mono">Ancien calcul</span>
                 </div>
+
+                {globalFixedPayouts && (
+                  <p className="text-[10px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-xl p-2.5 leading-relaxed">
+                    Des montants fixes globaux sont actifs. Ces multiplicateurs ne sont plus
+                    utilisés pour les jeux configurés. Modifiez les montants dans
+                    Paramètres → Montants Fixes des Gains.
+                  </p>
+                )}
 
                 <div className="grid grid-cols-3 gap-2 text-center">
                   <div>
