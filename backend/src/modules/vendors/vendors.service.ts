@@ -1156,8 +1156,8 @@ export class VendorsService {
     const totalSales = Number(salesAgg._sum.totalAmount || 0);
     const ticketsCount = salesAgg._count._all || 0;
 
-    // 2. Taux de commission du vendeur
-    const commissionRate = Number(vendor.defaultCommissionRate || 8.0);
+    // 2. Taux de commission du vendeur (taux défini par l'admin)
+    const commissionRate = Number(vendor.defaultCommissionRate ?? 5.0);
     const commissionAmount = Number(((totalSales * commissionRate) / 100).toFixed(2));
 
     // 3. Lots Payés par ce vendeur aujourd'hui (Prizes paid to customers)

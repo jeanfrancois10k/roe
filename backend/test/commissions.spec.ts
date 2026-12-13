@@ -125,10 +125,23 @@ describe('CommissionsService (Moteur de Calcul & Règles Dynamiques)', () => {
       expect(res.rateValue).toBe(0.75);
     });
 
-    it('doit se rabattre sur le taux par défaut du jeu si aucune règle personnalisée', async () => {
+    it('doit appliquer le taux défini pour le vendeur avant la commission du jeu', async () => {
       prismaMock.commission.findUnique.mockResolvedValue(null);
       prismaMock.game.findUnique.mockResolvedValue({ defaultCommission: '6.00' });
-      prismaMock.vendor.findUnique.mockResolvedValue({ defaultCommissionRate: '5.00' });
+      prismaMock.vendor.findUnique.mockResolvedValue({ defaultCommissionRate: '17.00' });
+
+      const res = await commissionsService.calculateCommission('v-1', 'g-1', 200, 1);
+
+      // Le taux vendeur (17%) doit primer sur la commission du jeu (6%).
+      // 200 * 17% = 34.00
+      expect(res.commissionAmount).toBe(34.0);
+      expect(res.rateValue).toBe(17.0);
+    });
+
+    it('doit se rabattre sur la commission du jeu si le vendeur n’a pas de taux', async () => {
+      prismaMock.commission.findUnique.mockResolvedValue(null);
+      prismaMock.game.findUnique.mockResolvedValue({ defaultCommission: '6.00' });
+      prismaMock.vendor.findUnique.mockResolvedValue({ defaultCommissionRate: null });
 
       const res = await commissionsService.calculateCommission('v-1', 'g-1', 200, 1);
 

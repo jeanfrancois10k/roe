@@ -129,17 +129,19 @@ export class CommissionsService {
       };
     }
 
-    // 2. Règle par défaut : priorité à la commission du jeu, sinon commission globale du vendeur
+    // 2. Règle par défaut : priorité au taux défini par l'admin pour LE VENDEUR,
+    //    puis seulement en dernier recours à la commission du jeu (paramètre global).
+    //    Le taux vendeur est la source de vérité affichée dans les rapports et le contrôle.
     const [game, vendor] = await Promise.all([
       this.prisma.game.findUnique({ where: { id: gameId }, select: { defaultCommission: true } }),
       this.prisma.vendor.findUnique({ where: { id: vendorId }, select: { defaultCommissionRate: true } }),
     ]);
 
-    const defaultRate = game?.defaultCommission
-      ? Number(game.defaultCommission)
-      : vendor?.defaultCommissionRate
-      ? Number(vendor.defaultCommissionRate)
-      : 5.0;
+    const vendorRate =
+      vendor?.defaultCommissionRate != null ? Number(vendor.defaultCommissionRate) : null;
+    const gameRate = game?.defaultCommission != null ? Number(game.defaultCommission) : null;
+
+    const defaultRate = vendorRate ?? gameRate ?? 5.0;
 
     const commissionAmount = (totalAmount * defaultRate) / 100;
 

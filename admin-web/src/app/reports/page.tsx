@@ -148,7 +148,7 @@ export default function ReportsPage() {
     paiementsPertes: 0,
     balanceCash: 0,
     commission: 0,
-    commissionRate: 8,
+    commissionRate: 0,
     balanceTotale: 0,
   };
 
@@ -667,13 +667,15 @@ ${winningTickets.length === 0 ? 'Aucun ticket gagnant enregistré.\n------------
                       <th className="py-3 px-4 text-center">Gagnants</th>
                       <th className="py-3 px-4 text-right">Gains Remportés</th>
                       <th className="py-3 px-4 text-right">Solde Actuel</th>
+                      <th className="py-3 px-4 text-center">Taux Com.</th>
+                      <th className="py-3 px-4 text-right">Commission</th>
                       <th className="py-3 px-4 text-right">Part Ventes</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-roe-border/40">
                     {filteredVendors.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-8 text-center text-roe-textMuted">
+                        <td colSpan={9} className="py-8 text-center text-roe-textMuted">
                           Aucun vendeur enregistré pour cette période.
                         </td>
                       </tr>
@@ -700,6 +702,12 @@ ${winningTickets.length === 0 ? 'Aucun ticket gagnant enregistré.\n------------
                             </td>
                             <td className="py-3.5 px-4 text-right font-black font-mono text-emerald-400">
                               {formatCurrency(Math.abs(Number(v.currentBalance || 0)), currency)}
+                            </td>
+                            <td className="py-3.5 px-4 text-center font-bold text-white">
+                              {Number(v.commissionRate || 0).toFixed(0)}%
+                            </td>
+                            <td className="py-3.5 px-4 text-right font-black font-mono text-purple-400">
+                              {formatCurrency(Number(v.commission || 0), currency)}
                             </td>
                             <td className="py-3.5 px-4 text-right font-bold text-roe-gold">
                               {pct}%

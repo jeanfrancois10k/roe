@@ -54,7 +54,7 @@ export class ReportsService {
     // Informations Vendeur & Taux de Commission
     let vendorCode = '';
     let vendorFullName = '';
-    let vendorCommissionRate = 8.0;
+    let vendorCommissionRate = 0;
 
     if (effectiveVendorId) {
       const vendorRecord = await this.prisma.vendor.findUnique({
@@ -154,6 +154,7 @@ export class ReportsService {
               vendorCode: true,
               fullName: true,
               currentBalance: true,
+              defaultCommissionRate: true,
             },
           },
         },
@@ -195,8 +196,24 @@ export class ReportsService {
     const prizesPaidCount = prizesPaidAgg._count._all || 0;
     const netRevenue = Number((totalSales - prizesPaid).toFixed(2));
 
-    // Calculs conformes au ticket thermique officiel Borlette
-    const commission = Number((totalSales * (vendorCommissionRate / 100.0)).toFixed(2));
+    // Calcul de la commission avec le taux défini par l'admin pour chaque vendeur.
+    // Arrondi par ticket, comme la transaction COMMISSION enregistrée dans le grand livre.
+    let commission = 0;
+    for (const t of rawTickets) {
+      const ticketRate = Number(
+        t.vendor?.defaultCommissionRate ?? (vendorCommissionRate > 0 ? vendorCommissionRate : 5.0),
+      );
+      commission += Number(((Number(t.totalAmount) * ticketRate) / 100).toFixed(2));
+    }
+    commission = Number(commission.toFixed(2));
+
+    // Taux affiché : taux du vendeur en vue individuelle, taux moyen pondéré en vue globale.
+    const displayedCommissionRate = effectiveVendorId
+      ? vendorCommissionRate
+      : totalSales > 0
+      ? Number(((commission / totalSales) * 100).toFixed(2))
+      : 0;
+
     const balanceCash = Number((totalSales - prizesPaid).toFixed(2)); // Ventes - Pertes
     const balanceTotale = Number((balanceCash - commission).toFixed(2)); // Balance Cash - Commission
 
@@ -251,6 +268,8 @@ export class ReportsService {
         vendorCode: string;
         vendorName: string;
         currentBalance: number;
+        commissionRate: number;
+        commission: number;
         ticketsCount: number;
         totalSales: number;
         winningTicketsCount: number;
@@ -266,6 +285,8 @@ export class ReportsService {
             vendorCode: v?.vendorCode || 'N/A',
             vendorName: v?.fullName || 'Vendeur',
             currentBalance: Math.abs(Number(v?.currentBalance || 0)),
+            commissionRate: Number(v?.defaultCommissionRate ?? 5.0),
+            commission: 0,
             ticketsCount: 0,
             totalSales: 0,
             winningTicketsCount: 0,
@@ -276,6 +297,9 @@ export class ReportsService {
         const vItem = vendorMap.get(vId)!;
         vItem.ticketsCount += 1;
         vItem.totalSales = Number((vItem.totalSales + Number(t.totalAmount)).toFixed(2));
+        vItem.commission = Number(
+          (vItem.commission + ((Number(t.totalAmount) * vItem.commissionRate) / 100)).toFixed(2),
+        );
         if (t.isWinner) {
           vItem.winningTicketsCount += 1;
           vItem.wonAmount = Number((vItem.wonAmount + Number(t.wonAmount)).toFixed(2));
@@ -327,7 +351,7 @@ export class ReportsService {
         paiementsPertes: prizesPaid,
         balanceCash,
         commission,
-        commissionRate: vendorCommissionRate,
+        commissionRate: displayedCommissionRate,
         balanceTotale,
       },
       byDraw,
