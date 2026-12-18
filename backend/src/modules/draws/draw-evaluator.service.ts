@@ -126,7 +126,7 @@ export class DrawEvaluatorService {
       if (cleanNumbers.length === 2 && gameType !== 'BORLETTE' && gameType !== 'BOLET') {
         maryajPair = [cleanNumbers[0].padStart(2, '0'), cleanNumbers[1].padStart(2, '0')];
       } else if (cleanNumbers.length === 1) {
-        const parts = cleanNumbers[0].split(/[x\-\*\s\/]+/).filter(Boolean);
+        const parts = cleanNumbers[0].split(/[xX\-\*\s\/]+/).filter(Boolean);
         if (parts.length === 2) {
           maryajPair = [parts[0].padStart(2, '0'), parts[1].padStart(2, '0')];
         } else if (cleanNumbers[0].length === 4 && (gameType === 'MARIAGE' || gameType === 'MARYAJ')) {
@@ -214,13 +214,14 @@ export class DrawEvaluatorService {
         }
       }
       // 3. Mariage (avec Options 1, 2, 3, Tout & Maryaj Gratis)
+      // Règle : un mariage gagnant est payé UNE SEULE FOIS, même si sa paire
+      // correspond à plusieurs options du tirage (ex: 1er+2e ET 1er+3e).
       else if (maryajPair) {
         const [numA, numB] = maryajPair;
 
         if (numA !== numB) {
           let isMaryajWin = false;
-          let optionLabel = 'Tout';
-          let winMultiplierCount = 1;
+          let optionLabel = '';
 
           const isOp1 = (numA === firstLot2 && numB === secondLot2) || (numA === secondLot2 && numB === firstLot2);
           const isOp2 = (numA === firstLot2 && numB === thirdLot2) || (numA === thirdLot2 && numB === firstLot2);
@@ -236,85 +237,48 @@ export class DrawEvaluatorService {
             isMaryajWin = isOp3;
             optionLabel = 'Op 3 (2e-3e)';
           } else {
-            // Option TOUT ou GRATIS : support du gain combiné si les numéros se répètent dans le tirage
+            // Option TOUT ou GRATIS : gagnant dès qu'une option correspond,
+            // mais un seul gain est attribué.
             const matchedOps: string[] = [];
             if (isOp1) matchedOps.push('Op 1');
             if (isOp2) matchedOps.push('Op 2');
             if (isOp3) matchedOps.push('Op 3');
 
             isMaryajWin = matchedOps.length > 0;
-            winMultiplierCount = matchedOps.length > 0 ? matchedOps.length : 1;
             optionLabel = matchedOps.join(' + ');
           }
 
           if (isMaryajWin) {
+            const suffix = optionLabel ? ` [${optionLabel}]` : '';
             if (isGratis) {
               const gratisBase = this.hasFixedPayout(fixedPayouts?.mariageGratuitPayout)
                 ? Math.max(0, Number(fixedPayouts?.mariageGratuitPayout))
                 : this.finiteNumber(rules.mariageGratisPayout ?? multipliers.mariageGratis, 1500);
-              const gratisWon = gratisBase * winMultiplierCount;
-              gridWon = gratisWon;
-              description = winMultiplierCount > 1
-                ? `Mariage Gratis Gagnant (${numA} × ${numB}) [${optionLabel} Dekabè] - ${gratisWon} G`
-                : `Mariage Gratis Gagnant (${numA} × ${numB}) - ${gratisWon} G`;
+              gridWon = gratisBase;
+              description = `Mariage Gratis Gagnant (${numA} × ${numB})${suffix} - ${gratisBase} G`;
             } else {
               const baseWin = this.resolveWin(
                 fixedPayouts?.mariagePayout,
                 multipliers.mariage ?? 1000,
                 betAmount,
               );
-              const totalMariageWin = baseWin.amount * winMultiplierCount;
-              gridWon = totalMariageWin;
-              description = winMultiplierCount > 1
-                ? `Mariage Gagnant (${numA} × ${numB}) [${optionLabel} Dekabè] - ${baseWin.label} × ${winMultiplierCount}`
-                : `Mariage Gagnant (${numA} × ${numB}) [${optionLabel}] - ${baseWin.label}`;
+              gridWon = baseWin.amount;
+              description = `Mariage Gagnant (${numA} × ${numB})${suffix} - ${baseWin.label}`;
             }
           }
         }
       }
-      // 4. Lòt 4 / Pick 4 (1 numéro de 4 chiffres, avec Options 1, 2, 3, Tout)
+      // 4. Lòt 4 / Pick 4 (1 numéro de 4 chiffres)
+      // Règle officielle : seule la combinaison 2e lot + 3e lot est gagnante.
+      // L'option saisie à la vente (OP1/OP2/OP3/TOUT) est ignorée au calcul.
       else if (cleanNumbers.length === 1 && cleanNumbers[0].length === 4) {
         const playedNum4 = cleanNumbers[0];
-        const combOp1 = firstLot2 + secondLot2;  // Opsyon 1 : 1er lot + 2e lot
-        const combOp2 = firstLot2 + thirdLot2;   // Opsyon 2 : 1er lot + 3e lot
-        const combOp3 = secondLot2 + thirdLot2;  // Opsyon 3 : 2e lot + 3e lot
+        const winningCombination = secondLot2 + thirdLot2;
 
-        let isLoto4Win = false;
-        let matchedOp = '';
-
-        if (option === 'OP1' || option === 'OPTION1' || option === '1') {
-          if (playedNum4 === combOp1) {
-            isLoto4Win = true;
-            matchedOp = 'Op 1 (1e-2e)';
-          }
-        } else if (option === 'OP2' || option === 'OPTION2' || option === '2') {
-          if (playedNum4 === combOp2) {
-            isLoto4Win = true;
-            matchedOp = 'Op 2 (1e-3e)';
-          }
-        } else if (option === 'OP3' || option === 'OPTION3' || option === '3') {
-          if (playedNum4 === combOp3) {
-            isLoto4Win = true;
-            matchedOp = 'Op 3 (2e-3e)';
-          }
-        } else {
-          // Option TOUT : gagne sur l'une des 3 combinaisons
-          if (playedNum4 === combOp1) {
-            isLoto4Win = true;
-            matchedOp = 'Op 1';
-          } else if (playedNum4 === combOp2) {
-            isLoto4Win = true;
-            matchedOp = 'Op 2';
-          } else if (playedNum4 === combOp3) {
-            isLoto4Win = true;
-            matchedOp = 'Op 3';
-          }
-        }
-
-        if (isLoto4Win) {
+        if (playedNum4 === winningCombination) {
           const win = this.resolveWin(fixedPayouts?.loto4Payout, multipliers.lot4 ?? 5000, betAmount);
           gridWon = win.amount;
-          description = `Lòt 4 Gagnant (${playedNum4}) [${matchedOp}] - ${win.label}`;
+          description = `Lòt 4 Gagnant (${playedNum4}) [2e-3e] - ${win.label}`;
         }
       }
       // 5. Lòt 5 (1 numéro de 5 chiffres avec Options 1, 2, 3, Tout)
